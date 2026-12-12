@@ -1,0 +1,15 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "sinura",
+  "displayName": "Sinura",
+  "version": "1.0.0",
+  "logo": "assets/logo.svg",
+  "description": "Academic integrity, thesis/journal structure, and Overleaf LaTeX skills with offline manuscript-guard.",
+  "suggestedPrompts": [
+    "Audit this thesis chapter using sinura in after mode",
+    "Draft a Q1 journal IMRaD abstract and introduction with sinura",
+    "Prepare a structured defense rebuttal for these reviewer comments using sinura"
+  ],
+  "author": "Adnan Rabbani",
+  "repository": "https://github.com/adnan-rabban/sinura"
+}

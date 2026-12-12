@@ -1,0 +1,300 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { TARGETS, resolvePointerFile, resolveSkills, resolveTargets } from "./targets.mjs";
+import { createPalette, detectTheme } from "./theme.mjs";
+import { getSymbols, renderError, renderInlineHeader, renderNoteBox, renderOutro } from "./ui.mjs";
+import { runDoctor } from "./doctor.mjs";
+import { runTui } from "./tui.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PKG_ROOT = path.resolve(__dirname, "..");
+const SKILLS_ROOT = path.join(PKG_ROOT, "skills");
+const GUARD_PATH = path.join(SKILLS_ROOT, "sinura", "scripts", "manuscript-guard.cjs");
+const PKG = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, "package.json"), "utf8"));
+
+const GUARD_SUBCOMMANDS = new Set(["check", "ledger", "self-test"]);
+
+function printHelp(themeMode) {
+  const palette = createPalette(themeMode);
+  renderInlineHeader(PKG.name, PKG.version, palette);
+  renderNoteBox(
+    "Usage",
+    [
+      `${palette.fg(`npx ${PKG.name}`)} ${palette.muted("[options | subcommand]")}`,
+      "",
+      palette.boldFg("Installer Options"),
+      `${palette.accent("--skill <list>")}       sinura, sinura-structure, sinura-latex, or all`,
+      `${palette.accent("--target <name>")}      agents | claude | cursor | gemini | devin |`,
+      `                     kiro | qoder | windsurf | copilot | all`,
+      `${palette.accent("--custom-dir <path>")}  Install into a custom skills root directory`,
+      `${palette.accent("--global")}             Install into user home global skills directory`,
+      `${palette.accent("--dir <path>")}         Target project directory (default: cwd)`,
+      `${palette.accent("--theme <mode>")}       Color theme: auto | dark | light`,
+      `${palette.accent("--update")}             Cleanly replace existing installed skill files`,
+      `${palette.accent("--uninstall")}          Remove selected skill(s) from target directory`,
+      `${palette.accent("--doctor")}             Read-only manuscript & installed skills diagnostics`,
+      `${palette.accent("--version, -v")}        Print version`,
+      `${palette.accent("--help, -h")}           Show this help`,
+      "",
+      palette.boldFg("Manuscript Guard Subcommands"),
+      `${palette.accent("check <path> [--strict]")}  Scan .md/.tex/.txt/.qmd (exit 1 on warnings with --strict)`,
+      `${palette.accent("ledger <path>")}            Extract headings, equation labels & open placeholders`,
+      `${palette.accent("self-test")}                Run built-in manuscript-guard unit tests`,
+    ],
+    palette
+  );
+  renderOutro(
+    `Examples: ${palette.muted(`npx ${PKG.name}  ·  npx ${PKG.name} check .  ·  npx ${PKG.name} --doctor`)}`,
+    palette
+  );
+}
+
+function expandHomeDir(inputPath) {
+  if (!inputPath) return inputPath;
+  if (inputPath === "~") return os.homedir();
+  if (inputPath.startsWith("~/") || inputPath.startsWith("~\\")) {
+    return path.join(os.homedir(), inputPath.slice(2));
+  }
+  return inputPath;
+}
+
+function requireArgValue(argv, idx, flag) {
+  const val = argv[idx];
+  if (!val || (val.startsWith("-") && val !== "-")) {
+    renderError(`Missing value for ${flag}.`);
+    process.exit(1);
+  }
+  return val;
+}
+
+function parseArgs(argv) {
+  const opts = {
+    skill: null,
+    target: null,
+    customDir: null,
+    global: false,
+    dir: process.cwd(),
+    theme: "auto",
+    update: false,
+    uninstall: false,
+    doctor: false,
+    help: false,
+    version: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") opts.help = true;
+    else if (arg === "--version" || arg === "-v") opts.version = true;
+    else if (arg === "--doctor") opts.doctor = true;
+    else if (arg === "--global" || arg === "-g") opts.global = true;
+    else if (arg === "--update") opts.update = true;
+    else if (arg === "--uninstall") opts.uninstall = true;
+    else if (arg === "--skill" || arg === "--skills") opts.skill = requireArgValue(argv, ++i, arg);
+    else if (arg === "--target") opts.target = requireArgValue(argv, ++i, arg);
+    else if (arg === "--custom-dir") opts.customDir = requireArgValue(argv, ++i, arg);
+    else if (arg === "--theme") opts.theme = requireArgValue(argv, ++i, arg);
+    else if (arg === "--dir") opts.dir = path.resolve(expandHomeDir(requireArgValue(argv, ++i, arg)));
+    else {
+      renderError(`Unknown option: ${arg}`);
+      process.exit(1);
+    }
+  }
+  if (!["auto", "dark", "light"].includes(opts.theme.toLowerCase())) {
+    renderError(`Invalid --theme "${opts.theme}". Allowed: auto, dark, light.`);
+    process.exit(1);
+  }
+  return opts;
+}
+
+function copyDir(src, dest, cleanReplace = false) {
+  const parent = path.dirname(dest);
+  fs.mkdirSync(parent, { recursive: true });
+  if (!cleanReplace || !fs.existsSync(dest)) {
+    fs.cpSync(src, dest, { recursive: true, force: true });
+    return;
+  }
+  const tmp = path.join(parent, `.${path.basename(dest)}.tmp-${process.pid}-${Date.now()}`);
+  try {
+    fs.cpSync(src, tmp, { recursive: true, force: true });
+    fs.rmSync(dest, { recursive: true, force: true });
+    try {
+      fs.renameSync(tmp, dest);
+    } catch (err) {
+      if (err && (err.code === "EPERM" || err.code === "EBUSY" || err.code === "EXDEV")) {
+        fs.cpSync(tmp, dest, { recursive: true, force: true });
+      } else {
+        throw err;
+      }
+    }
+  } finally {
+    if (fs.existsSync(tmp)) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+}
+
+function appendPointerIfMissing(dir, pointerFile, skillKeys, palette) {
+  const sym = getSymbols(palette);
+  const fullPath = path.join(dir, pointerFile);
+  const marker = "## Academic Skills (sinura)";
+  const block = `\n${marker}\n\nWhen writing, structuring, auditing, or defending academic manuscripts:\n1. Apply the installed academic skill(s): ${skillKeys.map((s) => `\`${s}\``).join(", ")} (invoke \`sinura\` as the single main entry point, or load \`sinura-structure\` / \`sinura-latex\` alongside it).\n2. Run \`node <sinura-skill-dir>/scripts/manuscript-guard.cjs check .\` during read-only audits to verify placeholders, prose hygiene, LaTeX tables/refs, and abstract word counts deterministically.\n`;
+  if (fs.existsSync(fullPath)) {
+    const existing = fs.readFileSync(fullPath, "utf8");
+    if (existing.includes(marker) || existing.includes("manuscript-guard.cjs")) {
+      return `${sym.done}  ${pointerFile} ${palette.muted("already references sinura academic skills")}`;
+    }
+    fs.appendFileSync(fullPath, block, "utf8");
+    return `${sym.ok}  Appended pointer to ${palette.fg(pointerFile)}`;
+  }
+  fs.writeFileSync(fullPath, `# Agent Instructions\n${block}`, "utf8");
+  return `${sym.ok}  Created ${palette.fg(pointerFile)} with skill pointer`;
+}
+
+function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, uninstall, appendPointer, palette }) {
+  const sym = getSymbols(palette);
+  const destinations = customDir
+    ? [{ label: "custom", root: path.resolve(dir, expandHomeDir(customDir)), pointer: null }]
+    : resolveTargets(target).map((key) => ({
+        label: key,
+        root: isGlobal ? TARGETS[key].globalDir() : path.join(dir, TARGETS[key].rel),
+        pointer: isGlobal ? null : resolvePointerFile(dir, key),
+      }));
+
+  const summaryLines = [];
+  const needsCore = !uninstall && !skillKeys.includes("sinura") && skillKeys.some((s) => s !== "sinura");
+  const missingCoreTargets = [];
+  for (const destInfo of destinations) {
+    for (const skillKey of skillKeys) {
+      const src = path.join(SKILLS_ROOT, skillKey);
+      const dest = path.join(destInfo.root, skillKey);
+      if (uninstall) {
+        if (fs.existsSync(dest)) {
+          if (!fs.existsSync(path.join(dest, "SKILL.md"))) {
+            summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(no SKILL.md found in ${dest})`)}`);
+          } else {
+            fs.rmSync(dest, { recursive: true, force: true });
+            summaryLines.push(`${sym.warn}  Removed ${palette.fg(skillKey)} ${palette.muted(`(${dest})`)}`);
+          }
+        } else {
+          summaryLines.push(`${sym.done}  Not found ${palette.muted(`${skillKey} (${dest})`)}`);
+        }
+        continue;
+      }
+      if (!fs.existsSync(src)) {
+        throw new Error(`Skill source folder not found: ${src}`);
+      }
+      const existed = fs.existsSync(dest);
+      if (existed && !update) {
+        summaryLines.push(`${sym.done}  Exists ${palette.muted(`${skillKey} — pass --update to overwrite`)}`);
+        continue;
+      }
+      copyDir(src, dest, existed && update);
+      const verb = existed ? "Updated" : "Installed";
+      summaryLines.push(`${sym.ok}  ${verb} ${palette.fg(skillKey)} ${palette.muted(`-> ${dest}`)}`);
+    }
+    if (needsCore && !fs.existsSync(path.join(destInfo.root, "sinura", "SKILL.md"))) {
+      missingCoreTargets.push(destInfo.label);
+    }
+  }
+
+  if (missingCoreTargets.length > 0) {
+    summaryLines.push(
+      `${sym.warn}  Note: companion skill(s) rely on ${palette.fg("sinura")} core (ACA-01..36 & manuscript-guard.cjs), which is not installed in: ${missingCoreTargets.join(", ")}.`
+    );
+  }
+
+  if (appendPointer && !uninstall && !isGlobal && destinations.length === 1 && destinations[0].pointer) {
+    summaryLines.push(appendPointerIfMissing(dir, destinations[0].pointer, skillKeys, palette));
+  }
+
+  return summaryLines;
+}
+
+async function main() {
+  const rawArgs = process.argv.slice(2);
+
+  // Direct subcommand pass-through to manuscript-guard.cjs
+  if (rawArgs.length > 0 && GUARD_SUBCOMMANDS.has(rawArgs[0])) {
+    const res = spawnSync(process.execPath, [GUARD_PATH, ...rawArgs], {
+      stdio: "inherit",
+    });
+    process.exit(res.status ?? 1);
+  }
+
+  const opts = parseArgs(rawArgs);
+  if (opts.version) {
+    console.log(`${PKG.name} v${PKG.version}`);
+    return;
+  }
+
+  const themeMode = await detectTheme(opts.theme);
+
+  if (opts.help) {
+    printHelp(themeMode);
+    return;
+  }
+  if (opts.doctor) {
+    runDoctor(opts.dir, PKG, themeMode);
+    return;
+  }
+
+  const needsInteractive = !opts.skill || (!opts.target && !opts.customDir);
+  if (needsInteractive) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      renderError("Non-interactive shell detected. Pass --skill <list|all> and --target <preset|all> (or --custom-dir <path>).");
+      process.exit(1);
+    }
+    await runTui({
+      pkg: PKG,
+      dir: opts.dir,
+      initialTheme: themeMode,
+      initialGlobal: opts.global,
+      onExecuteInstall: ({ skillKeys, target, customDir, isGlobal, appendPointer, palette }) =>
+        executeAction({
+          dir: opts.dir,
+          skillKeys,
+          target,
+          customDir,
+          isGlobal,
+          update: true,
+          uninstall: false,
+          appendPointer,
+          palette,
+        }),
+    });
+    return;
+  }
+
+  try {
+    const palette = createPalette(themeMode);
+    const skillKeys = resolveSkills(opts.skill);
+    renderInlineHeader(PKG.name, PKG.version, palette);
+    const summaryLines = executeAction({
+      dir: opts.dir,
+      skillKeys,
+      target: opts.target,
+      customDir: opts.customDir,
+      isGlobal: opts.global,
+      update: opts.update,
+      uninstall: opts.uninstall,
+      appendPointer: false,
+      palette,
+    });
+    renderNoteBox(opts.uninstall ? "Uninstall Summary" : "Install Summary", summaryLines, palette);
+    renderOutro(
+      opts.uninstall
+        ? palette.muted("Done.")
+        : `Ready. Start a new agent session or run ${palette.accent(`npx ${PKG.name} --doctor`)}.`,
+      palette
+    );
+  } catch (err) {
+    renderError(err.message || String(err));
+    process.exit(1);
+  }
+}
+
+main();

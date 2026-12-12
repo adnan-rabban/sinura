@@ -1,0 +1,16 @@
+{
+  "name": "sinura",
+  "plugins": [
+    {
+      "name": "sinura",
+      "version": "1.0.0",
+      "description": "Academic integrity, thesis/journal structure, and Overleaf LaTeX skills with offline manuscript-guard.",
+      "source": "./",
+      "skills": [
+        "./skills/sinura",
+        "./skills/sinura-structure",
+        "./skills/sinura-latex"
+      ]
+    }
+  ]
+}

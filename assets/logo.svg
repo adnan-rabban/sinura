@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="sinuraBg" x1="28" y1="24" x2="228" y2="232" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#883B5D" />
+      <stop offset="52%" stop-color="#5E2339" />
+      <stop offset="100%" stop-color="#27141A" />
+    </linearGradient>
+    <linearGradient id="sinuraStroke" x1="28" y1="24" x2="228" y2="232" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6E5EE" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#D48FB2" stop-opacity="0.28" />
+    </linearGradient>
+    <linearGradient id="nibFill" x1="92" y1="58" x2="164" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FAF5F8" />
+      <stop offset="100%" stop-color="#E6B8D0" />
+    </linearGradient>
+  </defs>
+  <!-- ~11% margin around rounded squircle emblem for clean dark/light plugin cards -->
+  <rect x="28" y="28" width="200" height="200" rx="48" fill="url(#sinuraBg)" stroke="url(#sinuraStroke)" stroke-width="4" />
+  <!-- Subtle inner scholar page frame -->
+  <rect x="46" y="46" width="164" height="164" rx="34" stroke="#D48FB2" stroke-opacity="0.22" stroke-width="2" />
+  <!-- Geometric academic fountain-nib / manuscript shield mark -->
+  <path d="M128 64L174 128L152 186H104L82 128L128 64Z" fill="url(#nibFill)" />
+  <!-- Nib slit & center ink breather dot -->
+  <path d="M128 64V136" stroke="#3D1827" stroke-width="6" stroke-linecap="round" />
+  <circle cx="128" cy="138" r="10" fill="#3D1827" />
+  <!-- Crisp collar bar below nib -->
+  <rect x="100" y="192" width="56" height="10" rx="5" fill="#D48FB2" />
+  <!-- Subtle 4-point star glint ("the light behind its name") -->
+  <path d="M178 72L181.5 81.5L191 85L181.5 88.5L178 98L174.5 88.5L165 85L174.5 81.5L178 72Z" fill="#FAF5F8" />
+</svg>

@@ -1,0 +1,19 @@
+{
+  "name": "sinura",
+  "owner": {
+    "name": "Adnan Rabbani"
+  },
+  "metadata": {
+    "description": "Academic integrity, thesis/journal structure, and Overleaf LaTeX skills with offline manuscript-guard.",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "sinura",
+      "source": "./",
+      "description": "Academic integrity, thesis/journal structure, and Overleaf LaTeX skills with offline manuscript-guard.",
+      "version": "1.0.0",
+      "license": "MIT"
+    }
+  ]
+}
