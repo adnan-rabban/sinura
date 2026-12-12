@@ -18,8 +18,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 22
-          registry-url: "https://registry.npmjs.org"
+          node-version: 24
       - name: Ensure release tag is on main
         run: |
           git show-ref --verify --quiet refs/remotes/origin/main || git fetch origin refs/heads/main:refs/remotes/origin/main
@@ -33,10 +32,8 @@ jobs:
           fi
       - name: Run full test suite
         run: npm test
-      - name: Publish to npm
+      - name: Publish to npm via OIDC Trusted Publishing
         run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
