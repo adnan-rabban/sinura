@@ -1,0 +1,88 @@
+# Citation Styles, Reference Managers & Live Literature Reference
+
+Reference companion for `sinura` (`ACA-01`, `ACA-04`, `ACA-05`, `ACA-33`). Load when formatting citations, exporting bibliographies for Mendeley/Zotero/EndNote/JabRef/MS Word, or running live literature lookups.
+
+## 1. Anti-Citation Dumping, Source Balance & Quote Integration (`ACA-05`, `ACA-06`)
+
+- **Citation Dumping (Forbidden):** *"Deep learning has been widely used for medical imaging [1], [2], [3], [4]."*
+- **Comparative Synthesis (Required):** *"Convolutional backbones achieved strong localization on small X-ray cohorts [1], [2], whereas vision transformers improved cross-hospital generalization only when pre-trained on large-scale corpora [3], [4]."*
+- **Primary vs. Secondary Source Balance:** Anchor Literature Review and Discussion primarily in peer-reviewed **primary empirical studies**; reserve secondary sources (monographs, textbooks, review articles) for theoretical framing rather than substituting primary data.
+- **Patchwriting (Forbidden):** Replacing 2–3 words with synonyms while keeping the source's sentence skeleton. Always synthesize across findings in original sentence structure.
+- **Direct Quotes & Narrative Integration:** Permitted strictly for statutes, regulations, immutable formal definitions, or verified qualitative informant quotes (with page/article number). Never drop standalone quotes without an analytical lead-in and follow-up interpretation.
+
+## 2. Citation Style Quick Matrix (`ACA-33`)
+
+| Style | In-Text Example | LaTeX Command | Typical Venue |
+| :--- | :--- | :--- | :--- |
+| **IEEE** | `[1]`, `[2], [3]` | `\cite{ref1}` (`IEEEtran`) | Engineering, CS, Indonesian Teknik |
+| **APA 7th** | `(Rahmawati, 2024)` / `Rahmawati (2024)` | `\citep{ref1}` / `\citet{ref1}` (`biblatex` `style=apa`) | Psychology, Education, Social Sciences |
+| **Harvard** | `(Smith & Lee, 2023)` | `\citep{ref1}` (`natbib` `agsm`) | Business, Humanities, UK/AU Universities |
+| **Vancouver** | `(1)` or superscript `^1` | `\cite{ref1}` (`vancouver`) | Medicine, Public Health, Life Sciences |
+| **Chicago** | Footnote or `(Author Year, p. 12)` | `\autocite{ref1}` (`biblatex-chicago`) | History, Law, Humanities |
+| **MLA 9th** | `(Smith 45)` *(author + page, no comma/year)* | `\autocite[45]{ref1}` (`biblatex` `style=mla`) | Literature, Linguistics, Cultural Studies, Humanities |
+
+- **Modern Edition Hygiene & 1-to-1 Reference Integrity:** Both **APA 7th** and **MLA 9th** omit publisher city for standard books (`Author, A. (2024). *Book title*. Publisher.` / `Author Last, First. *Book Title*. Publisher, 2024.`). Before submission, verify strict **1-to-1 parity** between every in-text citation and the Reference List / *Daftar Pustaka* across Word, Markdown, and LaTeX—zero dangling in-text citations and zero uncited bibliography padding.
+
+### APA 7th In-Paragraph Precision Rules (Indonesian & English)
+
+- **1 author:** `(Rahmawati, 2024)` or narrative `Rahmawati (2024)`.
+- **2 authors:** Use `&` inside parentheses `(Rahmawati & Santoso, 2024)`, and `dan` (Indonesian) or `and` (English) in narrative prose: `Rahmawati dan Santoso (2024)`.
+- **3 or more authors:** Use `et al.` from the **first** citation onward: `(Rahmawati et al., 2024)` or `Rahmawati et al. (2024)`.
+- **Multiple sources in one parenthesis:** Order alphabetically and separate with semicolons: `(Hidayat, 2023; Rahmawati & Santoso, 2024)`.
+- **Direct quotes (statutes, formal definitions, verified informant quotes):** Always include page/article number: `(Rahmawati, 2024, hlm. 45)` or `(Rahmawati, 2024, p. 45)`.
+
+## 3. Reference Manager Export Formats (`ACA-01`, `ACA-33`)
+
+Ask the user which reference tool they use during `Step 1` and match the output format to their workflow (only for verified sources—never fabricate entries):
+
+| Reference Tool | Preferred Export Format | Workflow Guidance |
+| :--- | :--- | :--- |
+| **Zotero** | `.bib` (BibTeX) or `.ris` | Import directly via *File → Import*; syncs cleanly with Word/Google Docs plugins. |
+| **Mendeley** | `.ris` or `.bib` | Import into Mendeley Reference Manager; insert via *Mendeley Cite* in Word. |
+| **EndNote** | `.ris` | Import via *File → Import → RefMan RIS*; avoids BibTeX field loss in EndNote. |
+| **JabRef / Overleaf (LaTeX)** | `.bib` (`BibTeX` / `biblatex`) | Paste into `references.bib` with deterministic citekeys (`authorYEARkeyword`). |
+| **MS Word References (Built-in)** | Field-by-field table or `Sources.xml` | Supply `Type \| Author \| Title \| Journal \| Year \| Vol/Issue \| Pages \| DOI` (or valid `Sources.xml`) and remind the user to cite via *References → Insert Citation* rather than static text. |
+
+### Verified BibTeX (`.bib`) Example (Zotero, JabRef, Mendeley, Overleaf)
+
+```bibtex
+@article{rahmawati2024anomaly,
+  author  = {Rahmawati, D. and Santoso, B.},
+  title   = {Low-Latency Anomaly Detection for Streaming Transactions},
+  journal = {Journal of Systems Engineering},
+  year    = {2024},
+  volume  = {18},
+  number  = {2},
+  pages   = {112--125},
+  doi     = {10.0000/example.2024.112}
+}
+```
+
+### Verified RIS (`.ris`) Example (EndNote, Mendeley, Zotero)
+
+```text
+TY  - JOUR
+AU  - Rahmawati, D.
+AU  - Santoso, B.
+TI  - Low-Latency Anomaly Detection for Streaming Transactions
+JO  - Journal of Systems Engineering
+PY  - 2024
+VL  - 18
+IS  - 2
+SP  - 112
+EP  - 125
+DO  - 10.0000/example.2024.112
+ER  -
+```
+
+When a supporting citation is **not supplied** during offline drafting, never invent an entry—use `\cite{NEEDED_01}` in `.tex` paired with `[CITE-01: low-latency streaming anomaly detection]` in prose and record it in the Delivery Gate Placeholder Inventory.
+
+## 4. Live Literature Search & Verification Protocol (`ACA-01`, `ACA-04`)
+
+Apply this workflow whenever the user asks to find references by topic or verify a specific paper title (requires active web search or academic MCP tools):
+
+1. **Source Priority:** Prioritize peer-reviewed, verifiable venues—Crossref/DOI records, IEEE Xplore, ACM Digital Library, SpringerLink, ScienceDirect/Elsevier, PubMed, Scopus-indexed journals, and SINTA/Garuda (for Indonesian research). Label arXiv/preprints explicitly as preprints; exclude unverified blogs or predatory venues.
+2. **Recency Window:** Default to publications from the **last 5 years** for State-of-the-Art (SoA) comparisons unless citing foundational seminal works.
+3. **5-Field Verification Lock:** Emit a real in-text citation or BibTeX/RIS entry **only** after verifying directly from live tool output: (1) authors, (2) year, (3) exact title, (4) journal/conference venue, and (5) resolvable DOI or canonical publisher URL. Never guess missing DOIs, volumes, or page ranges—omit unverified optional fields or flag `[VERIFY-DOI]`.
+4. **PDF & Access Transparency:** Tag every returned reference with its verified access status: **`[Open Access PDF]`** (with the direct legal PDF or landing page URL from DOAJ, PubMed Central, SINTA/Garuda OJS, arXiv, CORE, or institutional repositories) or **`[Paywalled / Institutional Access]`** (canonical DOI/publisher page). When the user specifically asks for PDF-verifiable or open-access sources, prioritize legal Open Access repositories and never recommend unauthorized/shadow-library links. If only the abstract was inspected, state explicitly that claims are abstract-based and ask the user to supply the full PDF before citing deep methodological details or internal figures.
+5. **Specific Title Lookup & Offline Fallback:** When given a user-supplied title, confirm an exact title–author–year match before citing. If offline or unresolvable, state honestly that verification is unavailable, provide ready-to-run search queries (e.g., `site:doi.org` / Google Scholar keywords), and keep `[CITE-XX]` / `\cite{NEEDED_XX}` in the draft.

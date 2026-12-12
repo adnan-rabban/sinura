@@ -1,0 +1,39 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+
+\begin{document}
+
+\begin{abstract}
+\textbf{Automated clinical triage} faces strict latency and reliability constraints when deployed on imbalanced hospital intake records. Standard transformer encoders often truncate long narrative notes, which degrades recall on rare high-acuity symptoms and limits practical adoption in emergency departments. This study formulates a hierarchical sparse-attention classifier coupled with calibrated threshold selection to preserve full-note context without quadratic memory growth. The experimental protocol evaluates the proposed architecture against recurrent, convolutional, and dense transformer baselines across stratified cross-validation folds under fixed hardware budgets. Performance is assessed using macro F1-score, area under the precision-recall curve, expected calibration error, and median inference latency per patient record. Empirical measurements are currently tracked as [DATA-01: macro F1-score] and [DATA-02: median inference latency] pending completion of institutional benchmark runs on verified cohort splits. The structured framework establishes an auditable baseline for \textit{clinical natural language processing} evaluation while separating verified model formulation from unexecuted empirical outcomes, supporting reproducible comparison across future multi-hospital validation studies.
+\end{abstract}
+
+\section{Methodology and Evaluation Protocol}
+
+To handle class imbalance across triage levels, the training objective applies a weighted cross-entropy loss defined in Equation~\eqref{eq:loss}.
+
+\begin{equation}
+  \mathcal{L}(\theta) = -\frac{1}{N}\sum_{i=1}^{N} w_{y_i} \log p_{\theta}(y_i \mid x_i)
+  \label{eq:loss}
+\end{equation}
+where $N$ denotes the number of training notes, $x_i$ is the tokenized clinical record, $y_i$ is the ground-truth acuity class, $w_{y_i}$ represents the inverse-frequency class weight, and $p_{\theta}(y_i \mid x_i)$ is the predicted class probability under parameters $\theta$.
+
+Table~\ref{tab:comparison} summarizes the planned benchmark matrix against prior baselines \cite{NEEDED_01}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Planned Benchmark Comparison Against Prior Triage Models.}
+  \label{tab:comparison}
+  \begin{tabularx}{\columnwidth}{>{\raggedright\arraybackslash}Xcc}
+    \toprule
+    Model & Macro F1 (\%) & Latency (ms) \\
+    \midrule
+    Baseline Encoder \cite{NEEDED_01} & [DATA-03] & [DATA-04] \\
+    This Study (2026) & [DATA-01] & [DATA-02] \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\end{document}
