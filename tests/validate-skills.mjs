@@ -1,0 +1,409 @@
+#!/usr/bin/env node
+/**
+ * sinura Contract-Driven Validator (zero-dependency, cross-platform Node.js).
+ * Validates: JS syntax, Agent Skills frontmatter, ACA-01..36 rules, resources,
+ * manuscript-guard.cjs, 12 plugin/marketplace manifests, strict version sync,
+ * README/docs contracts, local assets, control characters, and repo hygiene.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
+
+const EXPECTED_SKILLS = ["sinura", "sinura-structure", "sinura-latex"];
+const COMPANION_SKILLS = ["sinura-structure", "sinura-latex"];
+const EXPECTED_RESOURCES = [
+  "skills/sinura/resources/01-prose-eyd-english.md",
+  "skills/sinura/resources/02-citation-bib-styles.md",
+  "skills/sinura/resources/03-research-methods-reporting.md",
+  "skills/sinura/resources/04-slr-rnd-journal-submission.md",
+];
+const MANIFESTS = [
+  "package.json",
+  "plugin.json",
+  "gemini-extension.json",
+  ".agents/plugins/marketplace.json",
+  ".antigravity-plugin/plugin.json",
+  ".claude-plugin/plugin.json",
+  ".claude-plugin/marketplace.json",
+  ".cline-plugin/plugin.json",
+  ".codex-plugin/plugin.json",
+  ".cursor-plugin/plugin.json",
+  ".kimi-plugin/plugin.json",
+  ".omp-plugin/marketplace.json",
+  ".qoder-plugin/plugin.json",
+];
+const MARKETPLACE_MANIFESTS = new Set([
+  ".agents/plugins/marketplace.json",
+  ".claude-plugin/marketplace.json",
+  ".omp-plugin/marketplace.json",
+]);
+
+const errors = [];
+
+function readText(rel) {
+  return fs.readFileSync(path.join(ROOT, rel), "utf8");
+}
+
+function walkFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if ([".git", "node_modules"].includes(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkFiles(full, out);
+    else out.push(full);
+  }
+  return out;
+}
+
+function parseSimpleFrontmatter(txt) {
+  const m = txt.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
+  if (!m) return null;
+  const lines = m[1].split(/\r?\n/);
+  const data = {};
+  let currentMap = null;
+  for (const line of lines) {
+    if (!line.trim() || line.trim().startsWith("#")) continue;
+    if (/^\s{2,}[a-zA-Z0-9_-]+:/.test(line) && currentMap) {
+      const idx = line.indexOf(":");
+      const k = line.slice(0, idx).trim();
+      const v = line.slice(idx + 1).trim().replace(/^["']|["']$/g, "");
+      data[currentMap][k] = v;
+      continue;
+    }
+    const idx = line.indexOf(":");
+    if (idx === -1) continue;
+    const key = line.slice(0, idx).trim();
+    const val = line.slice(idx + 1).trim();
+    if (!val) {
+      data[key] = {};
+      currentMap = key;
+    } else {
+      data[key] = val.replace(/^["']|["']$/g, "");
+      currentMap = null;
+    }
+  }
+  return data;
+}
+
+const pkg = JSON.parse(readText("package.json"));
+const version = pkg.version;
+const nodeMajorMatch = String(pkg.engines?.node || "").match(/(\d+)/);
+const expectedNodeMajor = nodeMajorMatch ? nodeMajorMatch[1] : null;
+
+// 1. JS syntax check across cli/, skills/, tests/
+for (const dirName of ["cli", "skills", "tests"]) {
+  const absDir = path.join(ROOT, dirName);
+  if (!fs.existsSync(absDir)) continue;
+  for (const fp of walkFiles(absDir)) {
+    if (/\.(mjs|cjs)$/.test(fp)) {
+      try {
+        execFileSync(process.execPath, ["--check", fp], { stdio: "pipe" });
+      } catch (err) {
+        errors.push(`JS syntax error in ${path.relative(ROOT, fp)}: ${err.stderr?.toString() || err.message}`);
+      }
+    }
+  }
+}
+
+// 2. Skills & Agent Skills frontmatter contract
+for (const s of EXPECTED_SKILLS) {
+  const rel = path.join("skills", s, "SKILL.md");
+  const fp = path.join(ROOT, rel);
+  if (!fs.existsSync(fp)) {
+    errors.push(`Missing ${rel}`);
+    continue;
+  }
+  const txt = fs.readFileSync(fp, "utf8");
+  const fm = parseSimpleFrontmatter(txt);
+  if (!fm) {
+    errors.push(`Missing or malformed YAML frontmatter in ${rel}`);
+    continue;
+  }
+  if (fm.name !== s) {
+    errors.push(`Frontmatter name mismatch in ${rel}: expected "${s}", got "${fm.name}"`);
+  }
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(fm.name || "") || (fm.name || "").length > 64) {
+    errors.push(`Invalid Agent Skills name format in ${rel}`);
+  }
+  if (!fm.description || fm.description.length > 1024) {
+    errors.push(`Invalid description length in ${rel} (${fm.description?.length || 0} chars; must be 1..1024)`);
+  }
+  if (/[<>]/.test(fm.description || "")) {
+    errors.push(`Frontmatter description in ${rel} must not contain '<' or '>' characters`);
+  }
+  if (fm.license !== "MIT") {
+    errors.push(`Missing or invalid license: MIT in ${rel}`);
+  }
+  if (!fm.compatibility || fm.compatibility.length > 500) {
+    errors.push(`Missing or oversized compatibility field in ${rel} (max 500 chars)`);
+  }
+  if (fm.metadata?.version !== version) {
+    errors.push(`Version mismatch in ${rel} metadata.version: expected "${version}", got "${fm.metadata?.version}"`);
+  }
+  if (!txt.includes(`(\`v${version}\`)`)) {
+    errors.push(`Header version tag (\`v${version}\`) missing in ${rel}`);
+  }
+  if (txt.includes("npx sinura")) {
+    errors.push(`Unpinned 'npx sinura' found in ${rel} (use bundled scripts/manuscript-guard.cjs)`);
+  }
+  const wordCount = txt.trim().split(/\s+/).length;
+  if (wordCount > 3500) {
+    errors.push(`Word budget exceeded in ${rel} (${wordCount} > 3500 words)`);
+  }
+}
+
+// Specific companion handshake & path contracts
+for (const comp of COMPANION_SKILLS) {
+  const compRel = `skills/${comp}/SKILL.md`;
+  const compTxt = readText(compRel);
+  if (!compTxt.includes("## How to use this skill") || !compTxt.includes("../sinura/SKILL.md")) {
+    errors.push(`${compRel} is missing Prerequisite Handshake ('## How to use this skill' referencing '../sinura/SKILL.md')`);
+  }
+  if (!compTxt.includes("Load with the sinura core.")) {
+    errors.push(`${compRel} description must declare 'Load with the sinura core.'`);
+  }
+}
+
+const latexTxt = readText("skills/sinura-latex/SKILL.md");
+if (latexTxt.includes("<skill_dir>/scripts/manuscript-guard.cjs")) {
+  errors.push("skills/sinura-latex/SKILL.md must reference <sinura-skill-dir>/scripts/manuscript-guard.cjs, not <skill_dir>");
+}
+
+// 3. Rules ACA-01..ACA-36 & companion resources contract
+const coreTxt = readText("skills/sinura/SKILL.md");
+for (let i = 1; i <= 36; i++) {
+  const code = `ACA-${String(i).padStart(2, "0")}`;
+  if (!coreTxt.includes(`**${code}:**`)) {
+    errors.push(`Missing rule definition ${code} in skills/sinura/SKILL.md`);
+  }
+}
+
+for (const res of EXPECTED_RESOURCES) {
+  if (!fs.existsSync(path.join(ROOT, res))) {
+    errors.push(`Missing resource: ${res}`);
+  } else {
+    const shortRel = res.replace(/^skills\/sinura\//, "");
+    if (!coreTxt.includes(shortRel)) {
+      errors.push(`Resource ${shortRel} is not referenced in skills/sinura/SKILL.md`);
+    }
+  }
+}
+
+// 4. manuscript-guard.cjs presence & version sync
+const guardRel = "skills/sinura/scripts/manuscript-guard.cjs";
+if (!fs.existsSync(path.join(ROOT, guardRel))) {
+  errors.push(`Missing ${guardRel}`);
+} else {
+  const guardTxt = readText(guardRel);
+  if (!guardTxt.includes(`(v${version})`) || !guardTxt.includes(`version: "${version}"`)) {
+    errors.push(`Version mismatch in ${guardRel} (expected ${version})`);
+  }
+}
+
+// 5. 12 Plugin / Marketplace Manifests & strict version sync
+for (const m of MANIFESTS) {
+  const fp = path.join(ROOT, m);
+  if (!fs.existsSync(fp)) {
+    errors.push(`Missing manifest: ${m}`);
+    continue;
+  }
+  const raw = fs.readFileSync(fp, "utf8");
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (err) {
+    errors.push(`Invalid JSON in ${m}: ${err.message}`);
+    continue;
+  }
+
+  for (const bad of ["<Your Name>", "<your-github-username>", "<REPO_ID>"]) {
+    if (raw.includes(bad)) {
+      errors.push(`Unresolved placeholder ${bad} in ${m}`);
+    }
+  }
+
+  if (data.version && data.version !== version) {
+    errors.push(`Version mismatch in ${m}: expected ${version}, got ${data.version}`);
+  }
+  if (data.metadata?.version && data.metadata.version !== version) {
+    errors.push(`metadata.version mismatch in ${m}: expected ${version}, got ${data.metadata.version}`);
+  }
+  if (Array.isArray(data.plugins)) {
+    data.plugins.forEach((p, idx) => {
+      if (p.version && p.version !== version) {
+        errors.push(`plugins[${idx}].version mismatch in ${m}: expected ${version}, got ${p.version}`);
+      }
+      if (MARKETPLACE_MANIFESTS.has(m) && !p.source) {
+        errors.push(`Marketplace entry plugins[${idx}] in ${m} is missing required "source" field`);
+      }
+    });
+  }
+
+  if (m === ".antigravity-plugin/plugin.json") {
+    if (typeof data.repository !== "string") {
+      errors.push(".antigravity-plugin/plugin.json repository must be a plain string URL");
+    }
+    if (!Array.isArray(data.suggestedPrompts) || data.suggestedPrompts.length < 1 || data.suggestedPrompts.length > 3) {
+      errors.push(".antigravity-plugin/plugin.json suggestedPrompts must contain 1..3 items");
+    }
+    if (data.logo && !fs.existsSync(path.join(ROOT, data.logo))) {
+      errors.push(`.antigravity-plugin/plugin.json logo not found on disk: ${data.logo}`);
+    }
+  }
+}
+
+// 6. Standalone Office & Lite Prompts contract
+const DOC_BUDGETS = [
+  { rel: "docs/sinura-office-prompt.md", maxTok: 3500, maxChars: null },
+  { rel: "docs/sinura-lite.md", maxTok: 800, maxChars: 3200 },
+];
+for (const { rel, maxTok, maxChars } of DOC_BUDGETS) {
+  const dp = path.join(ROOT, rel);
+  if (!fs.existsSync(dp)) {
+    errors.push(`Missing standalone doc: ${rel}`);
+    continue;
+  }
+  const dtxt = fs.readFileSync(dp, "utf8").replace(/\r\n/g, "\n");
+  const estTok = Math.floor(dtxt.length / 4);
+  if (estTok > maxTok) {
+    errors.push(`Token budget exceeded in ${rel} (~${estTok} > ${maxTok} est. tokens)`);
+  }
+  if (maxChars !== null && dtxt.length > maxChars) {
+    errors.push(`Char budget exceeded in ${rel} (${dtxt.length} > ${maxChars} chars)`);
+  }
+  if (!dtxt.includes(`(\`v${version}\`)`)) {
+    errors.push(`Version tag (\`v${version}\`) missing in ${rel}`);
+  }
+  for (const req of ["[CITE-01", "[DATA-01", "Open Access PDF", "Auto-Chunking"]) {
+    if (!dtxt.includes(req)) {
+      errors.push(`Missing required guardrail '${req}' in ${rel}`);
+    }
+  }
+}
+
+// 7. CHANGELOG, README & community health docs contract (version sync, Node badge sync, local images, SECURITY/CONTRIBUTING)
+const changelog = readText("CHANGELOG.md");
+if (!changelog.includes(`## [${version}]`)) {
+  errors.push(`CHANGELOG.md missing heading for [${version}]`);
+}
+
+for (const docRel of ["SECURITY.md", "CONTRIBUTING.md"]) {
+  if (!fs.existsSync(path.join(ROOT, docRel))) {
+    errors.push(`Missing repository governance doc: ${docRel}`);
+  }
+}
+if (fs.existsSync(path.join(ROOT, "SECURITY.md"))) {
+  const secTxt = readText("SECURITY.md");
+  for (const heading of ["## Scope Boundary", "### In Scope", "### Out of Scope"]) {
+    if (!secTxt.includes(heading)) {
+      errors.push(`SECURITY.md is missing required section '${heading}'`);
+    }
+  }
+}
+
+const readme = readText("README.md");
+if (!readme.includes(`v${version}`)) {
+  errors.push(`README.md missing version v${version}`);
+}
+if (expectedNodeMajor && !readme.includes(`Node.js >= ${expectedNodeMajor}`)) {
+  errors.push(`README.md Node.js badge does not match package.json engines.node (>= ${expectedNodeMajor})`);
+}
+
+const imgPatterns = [
+  /<img\s+[^>]*src=["']([^"']+)["']/gi,
+  /!\[[^\]]*\]\(([^)\s]+)/g,
+];
+for (const re of imgPatterns) {
+  let m;
+  while ((m = re.exec(readme)) !== null) {
+    const src = m[1];
+    if (/^https?:\/\//i.test(src) || src.startsWith("data:")) continue;
+    const cleanSrc = src.split("#")[0].split("?")[0];
+    if (!fs.existsSync(path.join(ROOT, cleanSrc))) {
+      errors.push(`README.md references missing local image: ${cleanSrc}`);
+    }
+  }
+}
+
+// 8. Repository hygiene contract (no tracked/CI .github/modernize, no control chars, no remnants, no local paths)
+const gitignoreTxt = fs.existsSync(path.join(ROOT, ".gitignore")) ? readText(".gitignore") : "";
+const modernizeIgnored = /^\.github\/modernize\/?$/m.test(gitignoreTxt);
+const modernizeExists = fs.existsSync(path.join(ROOT, ".github", "modernize"));
+const warnings = [];
+
+if (!modernizeIgnored) {
+  errors.push(".gitignore must ignore .github/modernize/ to prevent VS Code extension telemetry hooks from being committed");
+}
+if (modernizeExists) {
+  let isTracked = false;
+  try {
+    const tracked = execFileSync("git", ["ls-files", ".github/modernize"], { cwd: ROOT, stdio: "pipe" }).toString().trim();
+    isTracked = tracked.length > 0;
+  } catch {
+    isTracked = false;
+  }
+  if (process.env.CI === "true" || isTracked || !modernizeIgnored) {
+    errors.push("Forbidden local runtime folder .github/modernize exists in CI or Git index");
+  } else {
+    warnings.push("Local VS Code runtime folder .github/modernize detected (safely ignored by .gitignore; remove or disable extension if unwanted)");
+  }
+}
+
+const REMNANT_RE = /security skills|audit-guard|npx sinura inventory|Arctic Cyan|<REPO_ID>|academic-(?:core|structure|latex)/i;
+const LOCAL_PATH_RE = /C:\\Users\\|c:\\Users\\|\/Users\/[a-zA-Z0-9._-]+\//;
+const SKIP_REMNANT_CHECK = new Set([
+  path.normalize("tests/validate-skills.mjs"),
+  path.normalize("tests/cli.test.mjs"),
+]);
+
+for (const fp of walkFiles(ROOT)) {
+  const rel = path.normalize(path.relative(ROOT, fp));
+  if (rel.startsWith(path.normalize(".github/modernize") + path.sep)) continue;
+  if (/\.(png|jpg|jpeg|webp|ico|gif|pdf)$/i.test(rel)) continue;
+  const txt = fs.readFileSync(fp, "utf8");
+
+  for (let i = 0; i < txt.length; i++) {
+    const c = txt.charCodeAt(i);
+    if (
+      (c < 32 && c !== 10 && c !== 13 && c !== 9) ||
+      (c === 9 && rel.endsWith(".md")) ||
+      (c === 13 && txt.charCodeAt(i + 1) !== 10)
+    ) {
+      const lineNo = txt.slice(0, i).split("\n").length;
+      errors.push(`Illegal control char 0x${c.toString(16).padStart(2, "0")} in ${rel}:${lineNo}`);
+      break;
+    }
+  }
+
+  if (!SKIP_REMNANT_CHECK.has(rel)) {
+    const rm = txt.match(REMNANT_RE);
+    if (rm) {
+      errors.push(`Leftover template remnant '${rm[0]}' in ${rel}`);
+    }
+    const pm = txt.match(LOCAL_PATH_RE);
+    if (pm) {
+      errors.push(`Leaked local filesystem path '${pm[0]}' in ${rel}`);
+    }
+  }
+}
+
+if (errors.length > 0) {
+  console.error("FAIL:");
+  for (const e of errors) {
+    console.error(`  - ${e}`);
+  }
+  process.exit(1);
+}
+
+for (const w of warnings) {
+  console.warn(`WARN: ${w}`);
+}
+
+console.log(
+  `PASS: All ${EXPECTED_SKILLS.length} academic skills (ACA-01..36), ${EXPECTED_RESOURCES.length} deep-dive resources, ` +
+    `manuscript-guard.cjs, ${MANIFESTS.length - 1} plugin manifests, docs, and repo hygiene contracts validated (v${version}).`
+);

@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+      - name: Ensure release tag is on main
+        run: |
+          git show-ref --verify --quiet refs/remotes/origin/main || git fetch origin refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor HEAD origin/main
+      - name: Verify tag matches package.json
+        run: |
+          PKG_VER="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$PKG_VER" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json $PKG_VER"
+            exit 1
+          fi
+      - name: Run full test suite
+        run: npm test
+      - name: Publish to npm
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const ver = process.env.RELEASE_TAG.replace(/^v/, "");
+            const lines = fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n").split("\n");
+            const start = lines.findIndex((l) => l.startsWith("## [" + ver + "]"));
+            if (start !== -1) {
+              let end = lines.length;
+              for (let i = start + 1; i < lines.length; i++) {
+                if (lines[i].startsWith("## [")) { end = i; break; }
+              }
+              const body = lines.slice(start + 1, end).join("\n").trim();
+              if (body) fs.writeFileSync(process.env.NOTES_FILE, body + "\n", "utf8");
+            }
+          '
+          EXTRA_FLAGS=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if [ -s "$NOTES_FILE" ]; then
+              gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file "$NOTES_FILE" "${EXTRA_FLAGS[@]}"
+            fi
+          else
+            if [ -s "$NOTES_FILE" ]; then
+              gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file "$NOTES_FILE" "${EXTRA_FLAGS[@]}"
+            else
+              gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --generate-notes "${EXTRA_FLAGS[@]}"
+            fi
+          fi
