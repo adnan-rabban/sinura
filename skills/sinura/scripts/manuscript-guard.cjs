@@ -2,7 +2,7 @@
 /**
  * sinura manuscript-guard.cjs (v1.0.0)
  * Zero-dependency offline deterministic checker for academic manuscripts (.md / .tex / .txt / .qmd).
- * Subcommands: check <path> [--strict], ledger <path>, self-test
+ * Subcommands: check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint], ledger <path>, self-test
  */
 
 "use strict";
@@ -16,14 +16,24 @@ const IGNORE_DIRS = new Set([
   ".agents",
   ".claude",
   ".cursor",
+  ".devin",
   ".gemini",
+  ".kiro",
+  ".qoder",
+  ".windsurf",
   "dist",
   "build",
   "out",
   "__pycache__",
 ]);
 
+const IGNORE_NESTED_DIRS = new Set([
+  ".github/skills",
+  ".github/modernize",
+]);
+
 const SUPPORTED_EXTS = new Set([".md", ".tex", ".txt", ".qmd"]);
+const PRIMARY_BIB_TYPES = new Set(["article", "inproceedings", "conference"]);
 
 const PATTERNS = Object.freeze({
   PLACEHOLDER: /\[(CITE|DATA|METHOD|SPEC|FIG)-\d+(?::[^\]]*)?\]|\\cite\{NEEDED_[^}]+\}/g,
@@ -34,13 +44,23 @@ const PATTERNS = Object.freeze({
     /\b(semua orang tahu|tidak ada yang meragukan|tak seorang pun meragukan|sudah menjadi rahasia umum|everyone knows|no one can deny|nobody can deny|it goes without saying|undeniably)\b/i,
   ACA_24_HYPE:
     /\b(revolusioner|revolutionary|sempurna|tercanggih|sangat optimal|game-changer|seamless|cutting-edge|groundbreaking|unprecedented)\b/i,
+  ACA_24_TECHNICAL_ALLOWED:
+    /\b(?:(?:pembakaran|metamorfosis|bunga|persaingan|elastisitas|substitusi|komplemen|korelasi|multikolinearitas|kolinearitas|gas|konduktor|benda\s+hitam|pantulan|pemantulan|refleksi|bilangan|kuadrat|graf|kristal|tumbukan|lenting|informasi)\s+(?:tidak\s+|tak\s+)?sempurna|(?:pipa|tabung|baja|las|sambungan)\s+seamless|seamless\s+(?:pipe|pipes|tube|tubes|tubing|steel|casing|cylinder|welding|knitting|garment|garments))\b/gi,
   ACA_24_SOA: /\bstate-of-the-art\b/i,
   ACA_24_SOA_ALLOWED:
     /(?:\b(?:tabel|table|matriks|matrix|perbandingan|comparison)\s+state-of-the-art\b|\bstate-of-the-art\s*(?:\(soa\)|(?:matrix|table|comparison|tabel|matriks|perbandingan)\b))/i,
+  ACA_25_ID_PRONOUN: /\b(saya|kami|kita|penulis)\b/i,
+  ACA_25_PENULIS_ALLOWED:
+    /\b(?:(?:para|kedua|ketiga|semua|seluruh|masing-masing|daftar|nama|kontribusi|biografi|profil|pedoman|petunjuk|panduan|hak\s+cipta)\s+penulis|penulis\s+(?:terdahulu|sebelumnya|lain|lainnya|korespondensi|pertama|kedua|ketiga|utama|buku|artikel|jurnal))\b/gi,
   ACA_26_SPACED_ENDASH: /(?:^|\s)\u2013(?:\s|$)/,
-  ACA_27_EMOJI: /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u,
+  ACA_27_EMOJI: /(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F)/u,
   ACA_32_STATIC_REF:
     /\b((?:tabel|gambar|persamaan|bagan|grafik)\s+(?:di\s+atas|di\s+bawah(?:\s+ini)?|berikut(?:\s+ini)?)|(?:the\s+)?(?:table|figure|equation|chart)\s+(?:above|below|shown\s+(?:above|below)))\b/i,
+  ACA_32_OVERLEAF_UNBRACED_PLACEHOLDER: /^\[(CITE|DATA|METHOD|SPEC|FIG)-\d+/,
+  ACA_32_OVERLEAF_SAMELINE_PLACEHOLDER: /(?<!\\)(?:\\\\)+\*?\s*\[(CITE|DATA|METHOD|SPEC|FIG)-\d+/,
+  ACA_34_TRANSITION_OPENER:
+    /^(oleh\s+karena\s+itu|selain\s+itu|namun\s+demikian|meskipun\s+demikian|di\s+sisi\s+lain|sebaliknya|akibatnya|konsekuensinya|implikasinya|selanjutnya|lebih\s+lanjut|dengan\s+demikian|sementara\s+itu|di\s+samping\s+itu|berdasarkan\s+hal\s+tersebut|sejalan\s+dengan\s+hal\s+tersebut|furthermore|moreover|however|consequently|as\s+a\s+result|therefore|nevertheless|nonetheless|in\s+addition|in\s+contrast|on\s+the\s+other\s+hand|additionally|similarly|meanwhile|conversely|specifically)(?=[,\s])/i,
+  REFERENCE_HEADING: /^(?:daftar\s+pustaka|references|bibliography|referensi)\b/i,
 });
 
 function escapeRegExp(str) {
@@ -99,18 +119,24 @@ function skipBracketGroup(str, startIdx) {
   return startIdx;
 }
 
-function extractTableColSpec(line) {
-  const m = line.match(/\\begin\{(tabular\*?|tabularx|tabulary|longtable)\}/);
+function extractTableColSpec(lineOrLines, startIdx = 0) {
+  const firstLine = Array.isArray(lineOrLines) ? lineOrLines[startIdx] || "" : lineOrLines;
+  const m = firstLine.match(/\\begin\{(tabular\*?|tabularx|tabulary|longtable)\}/);
   if (!m) return null;
-  const env = m[1];
-  let idx = m.index + m[0].length;
-  idx = skipBracketGroup(line, idx);
+  const joined = Array.isArray(lineOrLines)
+    ? lineOrLines.slice(startIdx, Math.min(lineOrLines.length, startIdx + 6)).join(" ")
+    : firstLine;
+  const jm = joined.match(/\\begin\{(tabular\*?|tabularx|tabulary|longtable)\}/);
+  if (!jm) return null;
+  const env = jm[1];
+  let idx = jm.index + jm[0].length;
+  idx = skipBracketGroup(joined, idx);
   if (env === "tabular*" || env === "tabularx" || env === "tabulary") {
-    const widthGrp = readBraceGroup(line, idx);
+    const widthGrp = readBraceGroup(joined, idx);
     if (!widthGrp) return null;
-    idx = skipBracketGroup(line, widthGrp.nextIdx);
+    idx = skipBracketGroup(joined, widthGrp.nextIdx);
   }
-  const colGrp = readBraceGroup(line, idx);
+  const colGrp = readBraceGroup(joined, idx);
   return colGrp ? colGrp.content : null;
 }
 
@@ -121,15 +147,28 @@ function collectFiles(targetPath) {
   }
   const st = fs.statSync(abs);
   if (st.isFile()) {
+    const ext = path.extname(abs).toLowerCase();
+    if (!SUPPORTED_EXTS.has(ext)) {
+      const supported = [...SUPPORTED_EXTS].join(", ");
+      const docxHint =
+        ext === ".docx"
+          ? ` Convert first with Pandoc (pandoc "${path.basename(abs)}" -t gfm --wrap=none -o draft.md) and scan the .md output.`
+          : "";
+      throw new Error(
+        `Unsupported file extension "${ext || "(none)"}": supported formats are ${supported}.${docxHint}`
+      );
+    }
     return [abs];
   }
   const out = [];
   const walk = (dir) => {
+    const dirName = path.basename(dir);
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.isDirectory()) {
-        if (!IGNORE_DIRS.has(entry.name)) {
-          walk(path.join(dir, entry.name));
+        if (IGNORE_DIRS.has(entry.name) || IGNORE_NESTED_DIRS.has(`${dirName}/${entry.name}`)) {
+          continue;
         }
+        walk(path.join(dir, entry.name));
       } else if (entry.isFile()) {
         const ext = path.extname(entry.name).toLowerCase();
         if (SUPPORTED_EXTS.has(ext)) {
@@ -228,6 +267,95 @@ function getActiveLines(text, isTex) {
   return out;
 }
 
+function extractListingLabels(lines) {
+  const defs = [];
+  for (let i = 0; i < lines.length; i++) {
+    const active = stripTexComment(lines[i]);
+    const startMatch = active.match(/\\(?:begin\{(?:lstlisting|minted)\}|lstinputlisting\b)/);
+    if (!startMatch) continue;
+
+    let cursorLine = i;
+    let cursorCol = startMatch.index + startMatch[0].length;
+    let foundBracket = false;
+    let optBuf = "";
+    let depth = 0;
+    const maxLookahead = Math.min(lines.length, i + 25);
+
+    while (cursorLine < maxLookahead) {
+      const seg = stripTexComment(lines[cursorLine]);
+      for (let c = cursorCol; c < seg.length; c++) {
+        const ch = seg[c];
+        if (!foundBracket) {
+          if (/\s/.test(ch)) continue;
+          if (ch === "[") {
+            foundBracket = true;
+            depth = 1;
+            continue;
+          }
+          cursorLine = maxLookahead;
+          break;
+        }
+        if (ch === "[") {
+          depth += 1;
+          optBuf += ch;
+        } else if (ch === "]") {
+          depth -= 1;
+          if (depth === 0) {
+            cursorLine = maxLookahead;
+            break;
+          }
+          optBuf += ch;
+        } else {
+          optBuf += ch;
+        }
+      }
+      cursorLine += 1;
+      cursorCol = 0;
+    }
+
+    if (optBuf) {
+      const lm = optBuf.match(/(?:^|[\s,])label\s*=\s*(?:\{([^}]+)\}|([^\s,\]]+))/);
+      const rawLabel = lm ? (lm[1] || lm[2] || "").trim() : "";
+      if (rawLabel) defs.push({ label: rawLabel, line: i + 1 });
+    }
+  }
+  return defs;
+}
+
+function stripInlineQuotes(line, isTex) {
+  let out = line.replace(/"[^"\n]*"/g, " ").replace(/\u201C[^\u201D\n]*\u201D/g, " ");
+  if (isTex) {
+    out = out.replace(/``(?:[^'\n]|'(?!'))*''/g, " ");
+  }
+  return out;
+}
+
+function stripQuotesWithState(line, isTex, inMultilineQuote) {
+  let working = line;
+  let nextState = inMultilineQuote;
+
+  if (nextState) {
+    const closeIdx = working.search(/["\u201D]/);
+    if (closeIdx === -1) {
+      return { text: "", inMultilineQuote: true };
+    }
+    working = working.slice(closeIdx + 1);
+    nextState = false;
+  }
+
+  working = stripInlineQuotes(working, isTex);
+
+  if (!isTex) {
+    const openIdx = working.search(/["\u201C]/);
+    if (openIdx !== -1) {
+      working = working.slice(0, openIdx);
+      nextState = true;
+    }
+  }
+
+  return { text: working, inMultilineQuote: nextState };
+}
+
 function extractAbstracts(text, isTex, precomputedActiveLines = null) {
   const activeText = (precomputedActiveLines || getActiveLines(text, isTex)).join("\n");
   const results = [];
@@ -243,7 +371,7 @@ function extractAbstracts(text, isTex, precomputedActiveLines = null) {
   }
 
   const mdRe =
-    /^(?:#{1,3}\s+(?:Abstrak|Abstract)\b[^\n]*|(?:\*\*|__)(?:Abstrak|Abstract)(?:\*\*|__)\s*)\n+([\s\S]*?)(?=\n#{1,3}\s+|\n(?:\*\*|__)?(?:Kata Kunci|Keywords)\b|\n(?:\*\*|__)(?:Bab|Chapter|Pendahuluan|Introduction)\b|$)/gim;
+    /^(?:#{1,3}\s+(?:Abstrak|Abstract)\b[^\n]*|(?:\*\*|__)(?:Abstrak|Abstract)(?:\*\*|__)\s*)\n+(?!#{1,3}\s+)([\s\S]*?)(?=\n#{1,3}\s+|\n(?:\*\*|__|\*)?(?:Kata Kunci|Keywords)\b|\n(?:\*\*|__)(?:Bab|Chapter|Pendahuluan|Introduction)\b|(?![\s\S]))/gim;
   let m;
   while ((m = mdRe.exec(activeText)) !== null) {
     const line = activeText.slice(0, m.index).split("\n").length;
@@ -271,18 +399,250 @@ function extractPlaceholders(activeLine, relName, lineNo, placeholders) {
   }
 }
 
-function scanTexStructureLine(activeLine, relName, lineNo, state) {
-  let isHeadingLine = false;
-  const sm = activeLine.match(/\\(chapter|section|subsection)\*?\{([^}]+)\}/);
-  if (sm) {
-    isHeadingLine = true;
-    state.sections.push({ file: relName, line: lineNo, level: sm[1], title: sm[2] });
+function skipParenGroup(str, startIdx) {
+  let i = startIdx;
+  while (i < str.length && /\s/.test(str[i])) i += 1;
+  if (str[i] !== "(") return startIdx;
+  let depth = 0;
+  for (; i < str.length; i++) {
+    if (str[i] === "(") depth += 1;
+    else if (str[i] === ")") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return startIdx;
+}
+
+function extractTexCitations(activeLine, relName, lineNo, state) {
+  const citeCmdRe =
+    /\\((?:no|auto|paren|text|foot|footfull|full|super|smart)?cite(?:p|t|alp|alt|author|year|yearpar|title|num|url|s)?|parencites|textcites|autocites|footcites)\*?(?=\s*[\[(\{])/gi;
+  let m;
+  while ((m = citeCmdRe.exec(activeLine)) !== null) {
+    const cmd = m[1].toLowerCase();
+    const isMulticite = cmd.endsWith("s");
+    let idx = m.index + m[0].length;
+
+    if (isMulticite) {
+      idx = skipParenGroup(activeLine, idx);
+      idx = skipParenGroup(activeLine, idx);
+      let consumedAny = false;
+      for (let guard = 0; guard < 32; guard++) {
+        let nextIdx = skipBracketGroup(activeLine, idx);
+        nextIdx = skipBracketGroup(activeLine, nextIdx);
+        const grp = readBraceGroup(activeLine, nextIdx);
+        if (!grp) break;
+        consumedAny = true;
+        for (const rawKey of grp.content.split(",")) {
+          const key = rawKey.trim();
+          if (key && !/^NEEDED_/i.test(key)) {
+            state.citations.push({ file: relName, line: lineNo, key });
+          }
+        }
+        idx = grp.nextIdx;
+      }
+      if (consumedAny) continue;
+    } else {
+      idx = skipBracketGroup(activeLine, idx);
+      idx = skipBracketGroup(activeLine, idx);
+      const grp = readBraceGroup(activeLine, idx);
+      if (!grp) continue;
+      const trimmedContent = grp.content.trim();
+      if (cmd === "nocite" && trimmedContent === "*") {
+        state.hasNociteStar = true;
+        continue;
+      }
+      for (const rawKey of grp.content.split(",")) {
+        const key = rawKey.trim();
+        if (key && !/^NEEDED_/i.test(key)) {
+          state.citations.push({ file: relName, line: lineNo, key });
+        }
+      }
+    }
   }
 
+  for (const bm of activeLine.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}/g)) {
+    const key = bm[1].trim();
+    if (key) state.bibitemKeys.add(key);
+  }
+
+  const bibCmdRe = /\\(bibliography|addbibresource)\b/g;
+  let bm;
+  while ((bm = bibCmdRe.exec(activeLine)) !== null) {
+    let idx = bm.index + bm[0].length;
+    idx = skipBracketGroup(activeLine, idx);
+    const grp = readBraceGroup(activeLine, idx);
+    if (!grp) continue;
+    for (const rawTarget of grp.content.split(",")) {
+      const target = rawTarget.trim();
+      if (target) state.bibRefs.push({ sourceFile: relName, target });
+    }
+  }
+}
+
+function parseBibContent(text, relName) {
+  const entries = [];
+  const len = text.length;
+  let i = 0;
+  let line = 1;
+
+  const advance = (count = 1) => {
+    for (let k = 0; k < count && i < len; k++) {
+      if (text[i] === "\n") line += 1;
+      i += 1;
+    }
+  };
+
+  while (i < len) {
+    const ch = text[i];
+    if (ch === "%") {
+      while (i < len && text[i] !== "\n") advance();
+      continue;
+    }
+    if (ch !== "@") {
+      advance();
+      continue;
+    }
+
+    const entryLine = line;
+    advance(); // skip '@'
+    let type = "";
+    while (i < len && /[a-zA-Z]/.test(text[i])) {
+      type += text[i];
+      advance();
+    }
+    if (!type) continue;
+
+    while (i < len && /\s/.test(text[i])) advance();
+    if (i >= len || (text[i] !== "{" && text[i] !== "(")) continue;
+
+    const openDelim = text[i];
+    const closeDelim = openDelim === "{" ? "}" : ")";
+    advance(); // skip openDelim
+
+    const lowerType = type.toLowerCase();
+    const isMeta = lowerType === "string" || lowerType === "preamble" || lowerType === "comment";
+
+    let pendingEntry = null;
+    if (!isMeta) {
+      let key = "";
+      while (i < len && text[i] !== "," && text[i] !== closeDelim && text[i] !== "\n") {
+        key += text[i];
+        advance();
+      }
+      const cleanKey = key.trim();
+      if (cleanKey && i < len && text[i] === ",") {
+        pendingEntry = { key: cleanKey, type: lowerType, year: null, file: relName, line: entryLine };
+      }
+    }
+
+    const bodyStart = i;
+    // Skip rest of balanced entry body
+    let depth = 1;
+    let inQuotes = false;
+    while (i < len && depth > 0) {
+      const c = text[i];
+      if (c === "\\" && i + 1 < len) {
+        advance(2);
+        continue;
+      }
+      if (c === '"' && openDelim === "{") {
+        inQuotes = !inQuotes;
+        advance();
+        continue;
+      }
+      if (!inQuotes) {
+        if (c === openDelim) depth += 1;
+        else if (c === closeDelim) depth -= 1;
+      }
+      advance();
+    }
+
+    if (pendingEntry) {
+      const body = text.slice(bodyStart, Math.max(bodyStart, i - 1));
+      const ym =
+        body.match(/(?:^|[,;\s])year\s*=\s*(?:\{+\s*|"|\s*)(\d{4})\b/i) ||
+        body.match(/(?:^|[,;\s])date\s*=\s*(?:\{+\s*|"|\s*)(\d{4})(?:-\d{2}(?:-\d{2})?)?\b/i);
+      if (ym) {
+        pendingEntry.year = Number.parseInt(ym[1], 10);
+      }
+      entries.push(pendingEntry);
+    }
+  }
+
+  return entries;
+}
+
+function collectBibFiles(dir) {
+  const out = [];
+  const walk = (cur) => {
+    const dirName = path.basename(cur);
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (IGNORE_DIRS.has(entry.name) || IGNORE_NESTED_DIRS.has(`${dirName}/${entry.name}`)) {
+          continue;
+        }
+        walk(path.join(cur, entry.name));
+      } else if (entry.isFile() && path.extname(entry.name).toLowerCase() === ".bib") {
+        out.push(path.join(cur, entry.name));
+      }
+    }
+  };
+  walk(dir);
+  return out.sort();
+}
+
+function scanOverleafLinebreakPlaceholderHazard(activeLines, relName, findings) {
+  let afterLinebreak = false;
+  for (let i = 0; i < activeLines.length; i++) {
+    const lineNo = i + 1;
+    const trimmed = activeLines[i].trim();
+    if (!trimmed) continue;
+
+    if (afterLinebreak && PATTERNS.ACA_32_OVERLEAF_UNBRACED_PLACEHOLDER.test(trimmed)) {
+      findings.push({
+        file: relName,
+        line: lineNo,
+        rule: "ACA-32",
+        message:
+          "Unbraced placeholder immediately after \\\\ in LaTeX; wrap as {[...]} to avoid 'Illegal unit of measure' Overleaf compile errors.",
+      });
+    } else if (PATTERNS.ACA_32_OVERLEAF_SAMELINE_PLACEHOLDER.test(trimmed)) {
+      findings.push({
+        file: relName,
+        line: lineNo,
+        rule: "ACA-32",
+        message:
+          "Unbraced placeholder immediately after \\\\ in LaTeX; wrap as {[...]} to avoid 'Illegal unit of measure' Overleaf compile errors.",
+      });
+    }
+
+    afterLinebreak = /(?<!\\)(?:\\\\)+\*?\s*$/.test(trimmed);
+  }
+}
+
+function scanTexStructureLine(activeLine, relName, lineNo, state, activeLines = null, lineIdx = 0) {
+  let isHeadingLine = false;
+  const sm = activeLine.match(/\\(chapter|section|subsection|subsubsection)\*?\{([^}]+)\}/);
+  if (sm) {
+    isHeadingLine = true;
+    if (sm[1] !== "subsubsection") {
+      state.sections.push({ file: relName, line: lineNo, level: sm[1], title: sm[2] });
+    }
+  }
+
+  if (/\\documentclass\b/.test(activeLine)) {
+    state.hasDocumentClass = true;
+  }
+
+  extractTexCitations(activeLine, relName, lineNo, state);
+
   for (const m of activeLine.matchAll(/\\label\{([^}]+)\}/g)) {
-    state.labels.add(m[1]);
-    if (m[1].startsWith("eq:")) {
-      state.eqLabels.push({ file: relName, line: lineNo, label: m[1] });
+    const lbl = m[1];
+    state.labels.add(lbl);
+    state.labelDefs.push({ file: relName, line: lineNo, label: lbl });
+    if (lbl.startsWith("eq:")) {
+      state.eqLabels.push({ file: relName, line: lineNo, label: lbl });
     }
   }
 
@@ -302,7 +662,7 @@ function scanTexStructureLine(activeLine, relName, lineNo, state) {
     });
   }
 
-  const colSpec = extractTableColSpec(activeLine);
+  const colSpec = activeLines ? extractTableColSpec(activeLines, lineIdx) : extractTableColSpec(activeLine);
   if (colSpec && colSpec.includes("|")) {
     state.findings.push({
       file: relName,
@@ -324,48 +684,98 @@ function scanMarkdownHeading(activeLine, relName, lineNo, sections) {
   return true;
 }
 
-function scanProseHygieneLine(activeLine, relName, lineNo, { isTex, isHeadingLine }, findings) {
-  if (PATTERNS.ACA_23_COSMIC.test(activeLine)) {
-    findings.push({
-      file: relName,
-      line: lineNo,
-      rule: "ACA-23",
-      message: "Cosmic opener or generic AI filler phrase detected.",
-    });
-  }
+function scanProseHygieneLine(
+  activeLine,
+  relName,
+  lineNo,
+  {
+    isTex,
+    isHeadingLine,
+    inReferences = false,
+    isQuoteLine = false,
+    isTableRow = false,
+    checkIdThesisVoice = false,
+    unquotedOverride = null,
+  },
+  findings
+) {
+  if (!inReferences) {
+    const unquotedLine = isQuoteLine
+      ? ""
+      : unquotedOverride !== null
+        ? unquotedOverride
+        : stripInlineQuotes(activeLine, isTex);
 
-  if (PATTERNS.ACA_23_GENERALIZATION.test(activeLine)) {
-    findings.push({
-      file: relName,
-      line: lineNo,
-      rule: "ACA-23",
-      message: "Unsupported universal generalization or overclaiming phrase detected; anchor claims to evidence or citations.",
-    });
-  }
+    if (PATTERNS.ACA_23_COSMIC.test(unquotedLine)) {
+      findings.push({
+        file: relName,
+        line: lineNo,
+        rule: "ACA-23",
+        message: "Cosmic opener or generic AI filler phrase detected.",
+      });
+    }
 
-  if (PATTERNS.ACA_24_HYPE.test(activeLine)) {
-    findings.push({
-      file: relName,
-      line: lineNo,
-      rule: "ACA-24",
-      message: "Hyperbolic hype adjective detected.",
-    });
-  } else if (!isHeadingLine && PATTERNS.ACA_24_SOA.test(activeLine) && !PATTERNS.ACA_24_SOA_ALLOWED.test(activeLine)) {
-    findings.push({
-      file: relName,
-      line: lineNo,
-      rule: "ACA-24",
-      message: "Avoid subjective 'state-of-the-art' claim unless anchored to a named benchmark or SoA comparison table.",
-    });
-  }
+    if (PATTERNS.ACA_23_GENERALIZATION.test(unquotedLine)) {
+      findings.push({
+        file: relName,
+        line: lineNo,
+        rule: "ACA-23",
+        message: "Unsupported universal generalization or overclaiming phrase detected; anchor claims to evidence or citations.",
+      });
+    }
 
-  if (activeLine.includes("\u2014") || PATTERNS.ACA_26_SPACED_ENDASH.test(activeLine) || (isTex && activeLine.includes("---"))) {
-    findings.push({
-      file: relName,
-      line: lineNo,
-      rule: "ACA-26",
-      message: "Parenthetical em-dash/en-dash detected; replace with comma, colon, semicolon, or hyphen.",
-    });
+    const hypeProbe = unquotedLine.replace(PATTERNS.ACA_24_TECHNICAL_ALLOWED, " ");
+    if (PATTERNS.ACA_24_HYPE.test(hypeProbe)) {
+      findings.push({
+        file: relName,
+        line: lineNo,
+        rule: "ACA-24",
+        message: "Hyperbolic hype adjective detected.",
+      });
+    } else if (!isHeadingLine && PATTERNS.ACA_24_SOA.test(hypeProbe) && !PATTERNS.ACA_24_SOA_ALLOWED.test(hypeProbe)) {
+      findings.push({
+        file: relName,
+        line: lineNo,
+        rule: "ACA-24",
+        message: "Avoid subjective 'state-of-the-art' claim unless anchored to a named benchmark or SoA comparison table.",
+      });
+    }
+
+    if (checkIdThesisVoice && !isHeadingLine && !isTableRow) {
+      const voiceProbe = unquotedLine.replace(PATTERNS.ACA_25_PENULIS_ALLOWED, " ");
+      const vm = voiceProbe.match(PATTERNS.ACA_25_ID_PRONOUN);
+      if (vm) {
+        findings.push({
+          file: relName,
+          line: lineNo,
+          rule: "ACA-25",
+          message: `First-person pronoun "${vm[1]}" detected in Indonesian thesis prose; use objective-passive voice.`,
+        });
+      }
+    }
+
+    if (
+      unquotedLine.includes("\u2014") ||
+      PATTERNS.ACA_26_SPACED_ENDASH.test(unquotedLine) ||
+      (isTex && unquotedLine.includes("---"))
+    ) {
+      findings.push({
+        file: relName,
+        line: lineNo,
+        rule: "ACA-26",
+        message:
+          "Em-dash/en-dash detected (house style; EYD V permits it). Keep it in quotes and source titles; elsewhere rewrite with a comma, colon, or parentheses.",
+      });
+    }
+
+    if (PATTERNS.ACA_32_STATIC_REF.test(unquotedLine)) {
+      findings.push({
+        file: relName,
+        line: lineNo,
+        rule: "ACA-32",
+        message: "Static positional reference detected; reference tables/figures by explicit number or \\ref{}.",
+      });
+    }
   }
 
   if (PATTERNS.ACA_27_EMOJI.test(activeLine)) {
@@ -376,61 +786,255 @@ function scanProseHygieneLine(activeLine, relName, lineNo, { isTex, isHeadingLin
       message: "Decorative emoji or pictograph detected in academic text.",
     });
   }
-
-  if (PATTERNS.ACA_32_STATIC_REF.test(activeLine)) {
-    findings.push({
-      file: relName,
-      line: lineNo,
-      rule: "ACA-32",
-      message: "Static positional reference detected; reference tables/figures by explicit number or \\ref{}.",
-    });
-  }
 }
 
-function scanAbstracts(text, isTex, activeLines, relName, findings) {
+function scanAbstracts(text, isTex, activeLines, relName, findings, options = {}) {
+  const minWords = options.abstractMin ?? 150;
+  const maxWords = options.abstractMax ?? 250;
   const extracted = extractAbstracts(text, isTex, activeLines);
   const abstracts = [];
   for (const abs of extracted) {
     const wc = countWords(abs.text);
-    const inRange = wc >= 150 && wc <= 250;
-    abstracts.push({ file: relName, line: abs.line, words: wc, in_range_150_250: inRange });
+    const inRange = wc >= minWords && wc <= maxWords;
+    abstracts.push({
+      file: relName,
+      line: abs.line,
+      words: wc,
+      in_range: inRange,
+      in_range_150_250: wc >= 150 && wc <= 250,
+      expected_range: { min: minWords, max: maxWords },
+    });
     if (!inRange) {
       findings.push({
         file: relName,
         line: abs.line,
         rule: "ACA-33",
-        message: `Abstract word count is ${wc} (expected 150–250 words).`,
+        message: `Abstract word count is ${wc} (expected ${minWords}–${maxWords} words).`,
       });
     }
   }
   return abstracts;
 }
 
-function scanText(text, relName, ext) {
-  const isTex = ext === ".tex";
-  const activeLines = getActiveLines(text, isTex);
-  const state = {
-    placeholders: [],
-    findings: [],
-    labels: new Set(),
-    refs: [],
-    sections: [],
-    eqLabels: [],
-  };
+function isNonNarrativeLine(trimmed, isTex) {
+  if (!trimmed) return true;
+  if (isTex) {
+    return /^\\(?:documentclass|usepackage|begin|end|chapter|section|subsection|subsubsection|caption|label|item|centering|includegraphics|bibliography|bibliographystyle|addbibresource|printbibliography|maketitle|tableofcontents|include|input|toprule|midrule|bottomrule)\b/.test(
+      trimmed
+    );
+  }
+  return (
+    /^#{1,6}\s+/.test(trimmed) ||
+    /^\s*(?:[-*+]|\d+[.)])\s+/.test(trimmed) ||
+    /^\|/.test(trimmed) ||
+    /^>/.test(trimmed) ||
+    /^!\[/.test(trimmed) ||
+    /^[-*_]{3,}$/.test(trimmed) ||
+    /^(?:\*\*|__|\*)?(?:Kata Kunci|Keywords)\b/i.test(trimmed)
+  );
+}
+
+function scanRepeatedOpeners(activeLines, isTex, relName, findings) {
+  let inReferences = false;
+  let inTexBibEnv = false;
+  let inTexBlockEnv = false;
+  let prevOpener = null;
+  let inParagraph = false;
 
   for (let i = 0; i < activeLines.length; i++) {
     const lineNo = i + 1;
     const activeLine = activeLines[i];
-    if (!activeLine) continue;
+    const trimmed = activeLine.trim();
+
+    if (isTex) {
+      if (/\\begin\{thebibliography\}/.test(activeLine)) {
+        inTexBibEnv = true;
+        prevOpener = null;
+        inParagraph = false;
+        continue;
+      }
+      if (/\\end\{thebibliography\}/.test(activeLine)) {
+        inTexBibEnv = false;
+        prevOpener = null;
+        inParagraph = false;
+        continue;
+      }
+      if (/\\begin\{(?:table\*?|figure\*?|equation\*?|align\*?|itemize|enumerate|quote|quotation|abstract)\}/.test(activeLine)) {
+        inTexBlockEnv = true;
+        prevOpener = null;
+        inParagraph = false;
+        continue;
+      }
+      if (/\\end\{(?:table\*?|figure\*?|equation\*?|align\*?|itemize|enumerate|quote|quotation|abstract)\}/.test(activeLine)) {
+        inTexBlockEnv = false;
+        prevOpener = null;
+        inParagraph = false;
+        continue;
+      }
+      const sm = activeLine.match(/\\(chapter|section|subsection|subsubsection)\*?\{([^}]+)\}/);
+      if (sm) {
+        if (sm[1] === "chapter" || sm[1] === "section") {
+          inReferences = PATTERNS.REFERENCE_HEADING.test(sm[2].trim());
+        }
+        prevOpener = null;
+        inParagraph = false;
+        continue;
+      }
+    } else {
+      const hm = activeLine.match(/^(#{1,6})\s+(.+)/);
+      if (hm) {
+        if (hm[1].length <= 3) {
+          inReferences = PATTERNS.REFERENCE_HEADING.test(hm[2].trim());
+        }
+        prevOpener = null;
+        inParagraph = false;
+        continue;
+      }
+    }
+
+    if (inReferences || inTexBibEnv || inTexBlockEnv) {
+      prevOpener = null;
+      inParagraph = false;
+      continue;
+    }
+
+    if (!trimmed) {
+      inParagraph = false;
+      continue;
+    }
+
+    if (isNonNarrativeLine(trimmed, isTex)) {
+      prevOpener = null;
+      inParagraph = false;
+      continue;
+    }
+
+    if (!inParagraph) {
+      inParagraph = true;
+      const cleanStart = trimmed.replace(/^[*_]+/, "");
+      const om = cleanStart.match(PATTERNS.ACA_34_TRANSITION_OPENER);
+      const opener = om ? om[1].toLowerCase().replace(/\s+/g, " ") : null;
+      if (opener && opener === prevOpener) {
+        findings.push({
+          file: relName,
+          line: lineNo,
+          rule: "ACA-34",
+          message: `Repeated consecutive paragraph transition opener "${om[1]}"; vary discourse connectors.`,
+        });
+      }
+      prevOpener = opener;
+    }
+  }
+}
+
+function scanText(text, relName, ext, options = {}) {
+  const isTex = ext === ".tex";
+  const rawLines = text.split(/\r?\n/);
+  const activeLines = getActiveLines(text, isTex);
+  const checkIdThesisVoice = options.lang === "id" && options.venue === "thesis";
+  const listingLabelDefs = isTex ? extractListingLabels(rawLines) : [];
+  const state = {
+    placeholders: [],
+    findings: [],
+    labels: new Set(listingLabelDefs.map((d) => d.label)),
+    labelDefs: listingLabelDefs.map((d) => ({ file: relName, line: d.line, label: d.label })),
+    refs: [],
+    citations: [],
+    bibitemKeys: new Set(),
+    bibRefs: [],
+    hasNociteStar: false,
+    hasDocumentClass: false,
+    sections: [],
+    eqLabels: [],
+  };
+
+  let inReferences = false;
+  let inTexBibEnv = false;
+  let inTexQuoteEnv = false;
+  let inMultilineQuote = false;
+
+  for (let i = 0; i < activeLines.length; i++) {
+    const lineNo = i + 1;
+    const activeLine = activeLines[i];
+    if (!activeLine || !activeLine.trim()) {
+      inMultilineQuote = false;
+      continue;
+    }
 
     extractPlaceholders(activeLine, relName, lineNo, state.placeholders);
+    const prevSecCount = state.sections.length;
     const isHeadingLine = isTex
-      ? scanTexStructureLine(activeLine, relName, lineNo, state)
+      ? scanTexStructureLine(activeLine, relName, lineNo, state, activeLines, i)
       : scanMarkdownHeading(activeLine, relName, lineNo, state.sections);
-    scanProseHygieneLine(activeLine, relName, lineNo, { isTex, isHeadingLine }, state.findings);
+
+    if (isHeadingLine) {
+      inMultilineQuote = false;
+    }
+
+    if (isTex) {
+      if (/\\begin\{thebibliography\}/.test(activeLine)) {
+        inTexBibEnv = true;
+      }
+      if (/\\begin\{(?:quote|quotation)\}/.test(activeLine)) {
+        inTexQuoteEnv = true;
+      }
+      if (isHeadingLine && state.sections.length > prevSecCount) {
+        const lastSec = state.sections[state.sections.length - 1];
+        if (lastSec.level === "chapter" || lastSec.level === "section") {
+          inReferences = PATTERNS.REFERENCE_HEADING.test(lastSec.title.trim());
+        }
+      }
+    } else if (isHeadingLine) {
+      const hm = activeLine.match(/^(#{1,3})\s+(.+)/);
+      if (hm) {
+        inReferences = PATTERNS.REFERENCE_HEADING.test(hm[2].trim());
+      }
+    }
+
+    const isQuoteLine = isTex ? inTexQuoteEnv : /^\s*>/.test(activeLine);
+    const isTableRow = !isTex && /^\s*\|/.test(activeLine);
+    let unquotedOverride = null;
+    if (!isQuoteLine && !(inReferences || inTexBibEnv)) {
+      const q = stripQuotesWithState(activeLine, isTex, inMultilineQuote);
+      unquotedOverride = q.text;
+      inMultilineQuote = q.inMultilineQuote;
+    }
+
+    scanProseHygieneLine(
+      activeLine,
+      relName,
+      lineNo,
+      {
+        isTex,
+        isHeadingLine,
+        inReferences: inReferences || inTexBibEnv,
+        isQuoteLine,
+        isTableRow,
+        checkIdThesisVoice,
+        unquotedOverride,
+      },
+      state.findings
+    );
+
+    if (isTex) {
+      if (/\\end\{thebibliography\}/.test(activeLine)) {
+        inTexBibEnv = false;
+      }
+      if (/\\end\{(?:quote|quotation)\}/.test(activeLine)) {
+        inTexQuoteEnv = false;
+      }
+    }
   }
 
-  const abstracts = scanAbstracts(text, isTex, activeLines, relName, state.findings);
+  if (isTex) {
+    scanOverleafLinebreakPlaceholderHazard(activeLines, relName, state.findings);
+  }
+
+  if (options.proseLint) {
+    scanRepeatedOpeners(activeLines, isTex, relName, state.findings);
+  }
+
+  const abstracts = scanAbstracts(text, isTex, activeLines, relName, state.findings, options);
 
   return {
     ...state,
@@ -439,16 +1043,26 @@ function scanText(text, relName, ext) {
   };
 }
 
-function scanTarget(targetPath) {
+function scanTarget(targetPath, options = {}) {
   const files = collectFiles(targetPath);
   const abs = path.resolve(targetPath);
-  const root = fs.statSync(abs).isDirectory() ? abs : path.dirname(abs);
+  const isDirectoryTarget = fs.statSync(abs).isDirectory();
+  const root = isDirectoryTarget ? abs : path.dirname(abs);
   const aggregate = {
+    root,
+    isDirectoryTarget,
     filesCount: files.length,
+    texFilesCount: 0,
+    hasDocumentClass: false,
     placeholders: [],
     findings: [],
     labels: new Set(),
+    labelDefs: [],
     refs: [],
+    citations: [],
+    bibitemKeys: new Set(),
+    bibRefs: [],
+    hasNociteStar: false,
     sections: [],
     eqLabels: [],
     abstracts: [],
@@ -457,11 +1071,18 @@ function scanTarget(targetPath) {
   for (const fp of files) {
     const rel = path.relative(root, fp) || path.basename(fp);
     const ext = path.extname(fp).toLowerCase();
-    const res = scanText(fs.readFileSync(fp, "utf8"), rel, ext);
+    if (ext === ".tex") aggregate.texFilesCount += 1;
+    const res = scanText(fs.readFileSync(fp, "utf8"), rel, ext, options);
     aggregate.placeholders.push(...res.placeholders);
     aggregate.findings.push(...res.findings);
     for (const l of res.labels) aggregate.labels.add(l);
+    aggregate.labelDefs.push(...res.labelDefs);
     aggregate.refs.push(...res.refs);
+    aggregate.citations.push(...res.citations);
+    for (const k of res.bibitemKeys) aggregate.bibitemKeys.add(k);
+    aggregate.bibRefs.push(...res.bibRefs);
+    if (res.hasNociteStar) aggregate.hasNociteStar = true;
+    if (res.hasDocumentClass) aggregate.hasDocumentClass = true;
     aggregate.sections.push(...res.sections);
     aggregate.eqLabels.push(...res.eqLabels);
     aggregate.abstracts.push(...res.abstracts);
@@ -470,8 +1091,145 @@ function scanTarget(targetPath) {
   return aggregate;
 }
 
-function runCheck(targetPath) {
-  const agg = scanTarget(targetPath);
+function resolveBibFilesForScan(agg) {
+  const referenced = new Set();
+  for (const ref of agg.bibRefs) {
+    const withExt = ref.target.endsWith(".bib") ? ref.target : `${ref.target}.bib`;
+    const candidates = [
+      path.resolve(agg.root, path.dirname(ref.sourceFile), withExt),
+      path.resolve(agg.root, withExt),
+    ];
+    for (const cand of candidates) {
+      if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
+        referenced.add(cand);
+        break;
+      }
+    }
+  }
+  if (referenced.size > 0) {
+    return { bibFiles: [...referenced].sort(), fromExplicitRef: true };
+  }
+  return { bibFiles: collectBibFiles(agg.root), fromExplicitRef: false };
+}
+
+function countSiblingTexFiles(dir) {
+  try {
+    return fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isFile() && path.extname(e.name).toLowerCase() === ".tex").length;
+  } catch {
+    return 0;
+  }
+}
+
+function computeReferenceMetrics(bibFiles, bibEntries, refYear) {
+  const total = bibEntries.length;
+  let dated = 0;
+  let recent5 = 0;
+  let recent10 = 0;
+  let primaryCount = 0;
+
+  for (const e of bibEntries) {
+    if (PRIMARY_BIB_TYPES.has(e.type)) primaryCount += 1;
+    if (typeof e.year === "number") {
+      dated += 1;
+      if (e.year >= refYear - 5 && e.year <= refYear + 1) recent5 += 1;
+      if (e.year >= refYear - 10 && e.year <= refYear + 1) recent10 += 1;
+    }
+  }
+
+  return {
+    bib_files_count: bibFiles.length,
+    total_entries: total,
+    dated_entries: dated,
+    reference_year: refYear,
+    recent_5y_count: recent5,
+    recent_5y_pct: dated > 0 ? Math.round((recent5 / dated) * 100) : null,
+    recent_10y_count: recent10,
+    recent_10y_pct: dated > 0 ? Math.round((recent10 / dated) * 100) : null,
+    primary_venue_count: primaryCount,
+    primary_venue_pct: total > 0 ? Math.round((primaryCount / total) * 100) : null,
+  };
+}
+
+function runBibtexParityAndMetrics(agg, options = {}) {
+  const { bibFiles } = agg.texFilesCount > 0
+    ? resolveBibFilesForScan(agg)
+    : agg.isDirectoryTarget
+      ? { bibFiles: collectBibFiles(agg.root) }
+      : { bibFiles: [] };
+  if (bibFiles.length === 0) return null;
+
+  const bibEntries = [];
+  const bibKeys = new Set();
+  const bibKeysLower = new Map();
+
+  for (const bf of bibFiles) {
+    const rel = path.relative(agg.root, bf) || path.basename(bf);
+    const parsed = parseBibContent(fs.readFileSync(bf, "utf8"), rel);
+    for (const e of parsed) {
+      bibEntries.push(e);
+      bibKeys.add(e.key);
+      const lower = e.key.toLowerCase();
+      if (!bibKeysLower.has(lower)) bibKeysLower.set(lower, e);
+    }
+  }
+
+  if (agg.texFilesCount > 0) {
+    const citedKeysLower = new Set();
+    for (const c of agg.citations) {
+      citedKeysLower.add(c.key.toLowerCase());
+      if (agg.bibitemKeys.has(c.key)) continue;
+      if (!bibKeys.has(c.key) && !bibKeysLower.has(c.key.toLowerCase())) {
+        agg.findings.push({
+          file: c.file,
+          line: c.line,
+          rule: "ACA-33",
+          message: `Missing BibTeX entry for citation key "${c.key}".`,
+        });
+      }
+    }
+
+    const isStandaloneSingleTex =
+      !agg.isDirectoryTarget && agg.hasDocumentClass && countSiblingTexFiles(agg.root) === 1;
+    const shouldCheckUnused =
+      !agg.hasNociteStar && (options.checkUnusedBib || agg.isDirectoryTarget || isStandaloneSingleTex);
+
+    if (shouldCheckUnused) {
+      for (const e of bibEntries) {
+        if (!citedKeysLower.has(e.key.toLowerCase())) {
+          agg.findings.push({
+            file: e.file,
+            line: e.line,
+            rule: "ACA-33",
+            message: `Unused BibTeX entry "${e.key}" is not cited in any scanned .tex file.`,
+          });
+        }
+      }
+    }
+  }
+
+  const refYear = options.referenceYear ?? new Date().getFullYear();
+  return computeReferenceMetrics(bibFiles, bibEntries, refYear);
+}
+
+function runCheck(targetPath, options = {}) {
+  const agg = scanTarget(targetPath, options);
+
+  const seenLabels = new Map();
+  for (const def of agg.labelDefs) {
+    const first = seenLabels.get(def.label);
+    if (first) {
+      agg.findings.push({
+        file: def.file,
+        line: def.line,
+        rule: "ACA-32",
+        message: `Duplicate \\label{${def.label}}: already defined at ${first.file}:${first.line}.`,
+      });
+    } else {
+      seenLabels.set(def.label, def);
+    }
+  }
 
   for (const r of agg.refs) {
     if (!agg.labels.has(r.target)) {
@@ -484,11 +1242,14 @@ function runCheck(targetPath) {
     }
   }
 
+  const referenceMetrics = runBibtexParityAndMetrics(agg, options);
+
   let status = "PASS";
-  if (agg.findings.length > 0) status = "WARNINGS";
+  if (agg.filesCount === 0) status = "NO_FILES";
+  else if (agg.findings.length > 0) status = "WARNINGS";
   else if (agg.placeholders.length > 0) status = "PASS-WITH-PLACEHOLDERS";
 
-  return {
+  const out = {
     tool: "sinura/manuscript-guard",
     version: "1.0.0",
     status,
@@ -499,6 +1260,10 @@ function runCheck(targetPath) {
     mechanical_findings_count: agg.findings.length,
     mechanical_findings: agg.findings,
   };
+  if (referenceMetrics) {
+    out.reference_metrics = referenceMetrics;
+  }
+  return out;
 }
 
 function runLedger(targetPath) {
@@ -588,7 +1353,228 @@ function runSelfTest() {
   const r5 = scanText(overclaimMd, "overclaim.md", ".md");
   assert(r5.findings.filter((f) => f.rule === "ACA-23").length === 2, "should detect ID and EN universal generalizations under ACA-23");
 
+  // 6. Multiline & multi-paragraph Markdown abstract (P1-2 fix: $ with /m flag)
+  const mlLines = [
+    "# Abstrak",
+    "",
+    Array(60).fill("metode").join(" "),
+    Array(55).fill("evaluasi").join(" "),
+    "",
+    Array(50).fill("hasil").join(" "),
+    "",
+    "Kata Kunci: a, b, c",
+  ].join("\n");
+  const r6 = scanText(mlLines, "multiline.md", ".md");
+  assert(r6.abstracts.length === 1 && r6.abstracts[0].words === 165 && r6.abstracts[0].in_range_150_250, "multiline/multiparagraph MD abstract counts all lines");
+
+  // 7. False-positive guards: technical terms, scholarly symbols, quotes, references, lstlisting label= (P1-3 fix)
+  const techMd = [
+    "Proses pembakaran sempurna dan pipa seamless diuji pada pasar persaingan sempurna.",
+    "Simbol genetika ♀ dan ♂ serta tanda ✓ dan ☐ tidak boleh memicu ACA-27.",
+    'Kutipan langsung "Model A — evaluasi awal" tetap dipertahankan.',
+    "> Paragraf kutipan blok — dengan tanda pisah — tetap aman.",
+    "",
+    "## Daftar Pustaka",
+    "Smith, J. (2024). Deep Learning — A Revolutionary Survey.",
+  ].join("\n");
+  const r7 = scanText(techMd, "tech.md", ".md");
+  assert(r7.findings.length === 0, "technical terms, scholarly symbols, quotes, and references should produce 0 findings");
+
+  const techPlusHype = scanText("Proses pembakaran sempurna ini sangat revolusioner.", "mixed.md", ".md");
+  assert(techPlusHype.findings.some((f) => f.rule === "ACA-24"), "technical term must not hide real hype on the same line");
+
+  const lstTex = "\\begin{lstlisting}[caption={Algo}, label=lst:algo]\nx = 1\n\\end{lstlisting}\nLihat Listing~\\ref{lst:algo}.\n";
+  const r8 = scanText(lstTex, "lst.tex", ".tex");
+  assert(r8.labels.has("lst:algo"), "lstlisting [label=...] should register as a valid label");
+
+  // 8. Configurable abstract bounds (ACA-11, ACA-33)
+  const short120 = `# Abstract\n\n${Array(120).fill("study").join(" ")}\n\nKeywords: a, b, c\n`;
+  const r9 = scanText(short120, "custom-abs.md", ".md", { abstractMin: 100, abstractMax: 150 });
+  assert(r9.findings.length === 0 && r9.abstracts[0].in_range === true, "custom abstract bounds 100-150 should accept 120 words");
+
+  // 9. Opt-in Indonesian thesis voice check (ACA-25) with quote, table, and 'para penulis' exemptions
+  const voiceMd = [
+    "Pada bab ini saya merancang sistem evaluasi.",
+    'Informan P1 mengatakan, "Saya merasa layanan lebih cepat."',
+    "> Kami menunggu berkas sejak pagi.",
+    "| X1.1 | Saya puas dengan sistem | Likert 1-5 |",
+    "Para penulis terdahulu dan penulis sebelumnya menyimpulkan pola serupa.",
+  ].join("\n");
+  const r10 = scanText(voiceMd, "voice.md", ".md", { lang: "id", venue: "thesis" });
+  const v10 = r10.findings.filter((f) => f.rule === "ACA-25");
+  assert(v10.length === 1 && v10[0].line === 1, "opt-in ACA-25 should flag only unquoted body pronoun on line 1");
+  const r10Default = scanText(voiceMd, "voice.md", ".md");
+  assert(r10Default.findings.filter((f) => f.rule === "ACA-25").length === 0, "ACA-25 must remain opt-in by default");
+
+  // 10. Opt-in repeated consecutive discourse transition openers (ACA-34)
+  const transMd = [
+    "## Bab I",
+    "",
+    "Oleh karena itu, penelitian ini merancang antrean prioritas.",
+    "",
+    "Oleh karena itu, evaluasi dilakukan pada jam puncak.",
+    "",
+    "Sebaliknya, prosedur manual tidak memisahkan urgensi.",
+  ].join("\n");
+  const r11 = scanText(transMd, "trans.md", ".md", { proseLint: true });
+  const t11 = r11.findings.filter((f) => f.rule === "ACA-34");
+  assert(t11.length === 1 && t11[0].line === 5, "opt-in ACA-34 should flag repeated consecutive 'Oleh karena itu'");
+
+  // 11. BibTeX parser ignores @string/@preamble/@comment and parses @article/@inproceedings with type & year/date
+  const bibEntries = parseBibContent(
+    "@string{ieee = {IEEE}}\n@comment{@article{ignored2020, author={X}}}\n@article{alpha2024,\n  author = {A},\n  year = {2024}\n}\n@inproceedings(beta2025,\n  author = {B},\n  date = {2025-04-01}\n)\n",
+    "refs.bib"
+  );
+  assert(
+    bibEntries.length === 2 &&
+      bibEntries[0].key === "alpha2024" &&
+      bibEntries[0].year === 2024 &&
+      bibEntries[1].key === "beta2025" &&
+      bibEntries[1].year === 2025,
+    "BibTeX parser should extract real entries with year/date and skip @string/@comment"
+  );
+
+  // 12. Multi-line tabularx vertical bars & Overleaf \\[DATA-01] hazard (ACA-32)
+  const ovTex = [
+    "\\begin{tabularx}{\\textwidth}",
+    "  {|l|X|}",
+    "A & B \\\\",
+    "[DATA-01] & 10 \\\\",
+    "{[DATA-02]} & 20 \\\\",
+    "\\end{tabularx}",
+  ].join("\n");
+  const r12 = scanText(ovTex, "overleaf.tex", ".tex");
+  assert(
+    r12.findings.some((f) => f.rule === "ACA-32" && f.message.includes("Vertical grid")),
+    "multi-line tabularx should catch vertical grid bars"
+  );
+  assert(
+    r12.findings.filter((f) => f.rule === "ACA-32" && f.message.includes("Unbraced placeholder")).length === 1,
+    "should flag unbraced [DATA-01] after \\\\ while allowing braced {[DATA-02]}"
+  );
+
   return { status: "ok", tests_passed: passed };
+}
+
+function parsePositiveInt(val, flagName) {
+  if (!/^\d+$/.test(String(val))) {
+    throw new Error(`Invalid integer value "${val}" for ${flagName}.`);
+  }
+  const num = Number.parseInt(val, 10);
+  if (num <= 0) {
+    throw new Error(`${flagName} must be a positive integer.`);
+  }
+  return num;
+}
+
+function parseCheckArgs(rest) {
+  let strict = false;
+  let failOnPlaceholders = false;
+  let target = null;
+  let abstractMin = 150;
+  let abstractMax = 250;
+  let lang = null;
+  let venue = null;
+  let checkUnusedBib = false;
+  let proseLint = false;
+  let referenceYear = null;
+
+  const takeValue = (idx, flag, inlineVal) => {
+    if (inlineVal !== null) return { val: inlineVal, nextIdx: idx };
+    const next = rest[idx + 1];
+    if (!next || next.startsWith("-")) {
+      throw new Error(`Missing value for ${flag}.`);
+    }
+    return { val: next, nextIdx: idx + 1 };
+  };
+
+  for (let i = 0; i < rest.length; i++) {
+    const raw = rest[i];
+    if (raw === "--strict") {
+      strict = true;
+      continue;
+    }
+    if (raw === "--final") {
+      strict = true;
+      failOnPlaceholders = true;
+      continue;
+    }
+    if (raw === "--fail-on-placeholders") {
+      failOnPlaceholders = true;
+      continue;
+    }
+    if (raw === "--check-unused-bib") {
+      checkUnusedBib = true;
+      continue;
+    }
+    if (raw === "--prose-lint") {
+      proseLint = true;
+      continue;
+    }
+
+    const eqIdx = raw.indexOf("=");
+    const flag = eqIdx > 0 && raw.startsWith("--") ? raw.slice(0, eqIdx) : raw;
+    const inlineVal = eqIdx > 0 && raw.startsWith("--") ? raw.slice(eqIdx + 1) : null;
+
+    if (flag === "--abstract-min") {
+      const { val, nextIdx } = takeValue(i, flag, inlineVal);
+      abstractMin = parsePositiveInt(val, flag);
+      i = nextIdx;
+    } else if (flag === "--abstract-max") {
+      const { val, nextIdx } = takeValue(i, flag, inlineVal);
+      abstractMax = parsePositiveInt(val, flag);
+      i = nextIdx;
+    } else if (flag === "--ref-year") {
+      const { val, nextIdx } = takeValue(i, flag, inlineVal);
+      const yr = parsePositiveInt(val, flag);
+      if (yr < 1900 || yr > 2100) {
+        throw new Error(`Invalid --ref-year "${val}". Expected a 4-digit year (1900–2100).`);
+      }
+      referenceYear = yr;
+      i = nextIdx;
+    } else if (flag === "--lang") {
+      const { val, nextIdx } = takeValue(i, flag, inlineVal);
+      const norm = val.toLowerCase();
+      if (norm !== "id" && norm !== "en") {
+        throw new Error(`Invalid --lang "${val}". Allowed: id, en.`);
+      }
+      lang = norm;
+      i = nextIdx;
+    } else if (flag === "--venue") {
+      const { val, nextIdx } = takeValue(i, flag, inlineVal);
+      const norm = val.toLowerCase();
+      if (norm !== "thesis" && norm !== "journal") {
+        throw new Error(`Invalid --venue "${val}". Allowed: thesis, journal.`);
+      }
+      venue = norm;
+      i = nextIdx;
+    } else if (raw.startsWith("-")) {
+      throw new Error(`Unknown option: ${raw}`);
+    } else if (!target) {
+      target = raw;
+    } else {
+      throw new Error(`Unexpected argument: ${raw}`);
+    }
+  }
+
+  if (abstractMin > abstractMax) {
+    throw new Error(`--abstract-min (${abstractMin}) cannot be greater than --abstract-max (${abstractMax}).`);
+  }
+  if (!target) {
+    throw new Error(
+      "Missing target path. Usage: check <file_or_dir> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint]"
+    );
+  }
+
+  const options = { abstractMin, abstractMax, lang, venue, checkUnusedBib, proseLint };
+  if (referenceYear !== null) options.referenceYear = referenceYear;
+
+  return {
+    target,
+    strict,
+    failOnPlaceholders,
+    options,
+  };
 }
 
 function main() {
@@ -596,7 +1582,9 @@ function main() {
   const cmd = args[0];
 
   if (!cmd || cmd === "--help" || cmd === "-h") {
-    console.log("Usage: node manuscript-guard.cjs <check <path> [--strict] | ledger <path> | self-test>");
+    console.log(
+      "Usage: node manuscript-guard.cjs <check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] | ledger <path> | self-test>"
+    );
     process.exit(0);
   }
 
@@ -606,18 +1594,13 @@ function main() {
       return;
     }
     if (cmd === "check") {
-      const rest = args.slice(1);
-      let strict = false;
-      let target = null;
-      for (const a of rest) {
-        if (a === "--strict") strict = true;
-        else if (!target) target = a;
-        else throw new Error(`Unexpected argument: ${a}`);
-      }
-      if (!target) throw new Error("Missing target path. Usage: check <file_or_dir> [--strict]");
-      const result = runCheck(target);
+      const { target, strict, failOnPlaceholders, options } = parseCheckArgs(args.slice(1));
+      const result = runCheck(target, options);
       console.log(JSON.stringify(result, null, 2));
-      if (strict && result.status === "WARNINGS") {
+      if (
+        (strict && (result.status === "WARNINGS" || result.status === "NO_FILES")) ||
+        (failOnPlaceholders && result.open_placeholders_count > 0)
+      ) {
         process.exit(1);
       }
       return;
@@ -638,6 +1621,7 @@ module.exports = {
   collectFiles,
   countWords,
   extractAbstracts,
+  parseBibContent,
   runCheck,
   runLedger,
   runSelfTest,

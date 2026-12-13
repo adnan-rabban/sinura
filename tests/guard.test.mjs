@@ -379,3 +379,441 @@ test("bundled examples/ match expected flawed vs clean --strict outcomes", () =>
   assert.equal(cleanTex.json.status, "PASS-WITH-PLACEHOLDERS");
   assert.equal(cleanTex.json.mechanical_findings_count, 0);
 });
+
+test("P1-1: rejects unsupported single files (.docx/.pdf) and reports NO_FILES (never PASS) for directories without manuscripts", () => {
+  withTempDir((dir) => {
+    const docxPath = path.join(dir, "skripsi.docx");
+    fs.writeFileSync(docxPath, Buffer.from("PK\x03\x04fake-docx"));
+    const rDocx = runGuard(["check", docxPath]);
+    assert.equal(rDocx.status, 1);
+    assert.match(rDocx.stderr, /Unsupported file extension "\.docx"/);
+    assert.match(rDocx.stderr, /pandoc/i);
+
+    const pdfPath = path.join(dir, "paper.pdf");
+    fs.writeFileSync(pdfPath, "%PDF-1.7");
+    const rPdf = runGuard(["check", pdfPath]);
+    assert.equal(rPdf.status, 1);
+    assert.match(rPdf.stderr, /Unsupported file extension "\.pdf"/);
+
+    // Directory with only unsupported files must never report PASS
+    const rDir = runGuard(["check", dir]);
+    assert.equal(rDir.status, 0);
+    assert.equal(rDir.json.status, "NO_FILES");
+    assert.equal(rDir.json.files_scanned, 0);
+
+    const rDirStrict = runGuard(["check", "--strict", dir]);
+    assert.equal(rDirStrict.status, 1);
+    assert.equal(rDirStrict.json.status, "NO_FILES");
+  });
+});
+
+test("P1-2: Markdown abstract counter captures hard-wrapped multiline, multi-paragraph, and EOF abstracts completely", () => {
+  withTempDir((dir) => {
+    const wrappedFp = path.join(dir, "wrapped.md");
+    const line1 = Array(55).fill("metode").join(" ");
+    const line2 = Array(55).fill("evaluasi").join(" ");
+    const line3 = Array(50).fill("akurasi").join(" ");
+    fs.writeFileSync(
+      wrappedFp,
+      `# Abstrak\n\n${line1}\n${line2}\n${line3}\n\nKata Kunci: a, b, c\n`,
+      "utf8"
+    );
+    const rWrapped = runGuard(["check", wrappedFp]);
+    assert.equal(rWrapped.json.abstracts.length, 1);
+    assert.equal(rWrapped.json.abstracts[0].words, 160);
+    assert.equal(rWrapped.json.abstracts[0].in_range_150_250, true);
+    assert.equal(rWrapped.json.mechanical_findings_count, 0);
+
+    const multiParaFp = path.join(dir, "multipara.md");
+    const p1 = Array(80).fill("background").join(" ");
+    const p2 = Array(85).fill("results").join(" ");
+    fs.writeFileSync(multiParaFp, `# Abstract\n\n${p1}\n\n${p2}\n`, "utf8");
+    const rMulti = runGuard(["check", multiParaFp]);
+    assert.equal(rMulti.json.abstracts.length, 1);
+    assert.equal(rMulti.json.abstracts[0].words, 165);
+    assert.equal(rMulti.json.abstracts[0].in_range_150_250, true);
+    assert.equal(rMulti.json.mechanical_findings_count, 0);
+  });
+});
+
+test("P1-3: exempts technical terms, scholarly symbols, quotes, references, and lstlisting/minted labels while keeping real detections", () => {
+  withTempDir((dir) => {
+    const mdFp = path.join(dir, "fp-guards.md");
+    const md = [
+      "Pembakaran sempurna, metamorfosis sempurna, pasar persaingan sempurna, dan multikolinearitas sempurna dianalisis.",
+      "Pipa seamless dan seamless pipe digunakan pada instalasi bertekanan tinggi.",
+      "Simbol genetika ♀ dan ♂ serta tanda kotak ☐, ☑, ✓, dan ✗ digunakan pada tabel observasi.",
+      'Kutipan langsung "Evaluasi Model — Studi Kasus" [CITE-01: sumber] tetap utuh.',
+      "> Kutipan blok — dengan tanda pisah — serta kata sempurna dari informan tetap dipertahankan.",
+      "",
+      "## Daftar Pustaka",
+      "Smith, J. (2024). Deep Learning — A Revolutionary Seamless Survey.",
+      "",
+      "## Lampiran",
+      "Proses pembakaran sempurna ini tetap dianggap revolusioner oleh draf ini.",
+      "Paragraf lampiran ini memakai emoji 🚀 dan ⚠️.",
+    ].join("\n");
+    fs.writeFileSync(mdFp, md, "utf8");
+    const rMd = runGuard(["check", mdFp]);
+    assert.equal(rMd.json.open_placeholders_count, 1, "Placeholder inside quote must still be tracked");
+    const aca24 = rMd.json.mechanical_findings.filter((f) => f.rule === "ACA-24");
+    const aca26 = rMd.json.mechanical_findings.filter((f) => f.rule === "ACA-26");
+    const aca27 = rMd.json.mechanical_findings.filter((f) => f.rule === "ACA-27");
+    assert.equal(aca24.length, 1, "Only real hype after Lampiran should trigger ACA-24");
+    assert.equal(aca24[0].line, 11);
+    assert.equal(aca26.length, 0, "Dashes in quotes, blockquotes, and Daftar Pustaka must not trigger ACA-26");
+    assert.equal(aca27.length, 1, "Only real decorative emojis should trigger ACA-27, not ♀ ♂ ☐ ✓");
+    assert.equal(aca27[0].line, 12);
+
+    const texFp = path.join(dir, "listings.tex");
+    const tex = [
+      "\\begin{lstlisting}[caption={Algo}, label=lst:single]",
+      "x = 1",
+      "\\end{lstlisting}",
+      "\\begin{lstlisting}[",
+      "  caption={Multi},",
+      "  label={lst:multi}",
+      "]",
+      "y = 2",
+      "\\end{lstlisting}",
+      "\\begin{minted}[label=lst:py]{python}",
+      "print(1)",
+      "\\end{minted}",
+      "\\lstinputlisting[label=lst:ext]{src/main.py}",
+      "% \\begin{lstlisting}[label=lst:commented]",
+      "\\begin{quote}",
+      "Quoted text---with dash---and revolutionary claim.",
+      "\\end{quote}",
+      "See ``Quoted Title --- Survey'' and Listing~\\ref{lst:single}, \\ref{lst:multi}, \\ref{lst:py}, \\ref{lst:ext}, \\ref{lst:commented}.",
+    ].join("\n");
+    fs.writeFileSync(texFp, tex, "utf8");
+    const rTex = runGuard(["check", texFp]);
+    const orphans = rTex.json.mechanical_findings.filter((f) => f.rule === "ACA-32" && f.message.includes("Orphan"));
+    assert.equal(orphans.length, 1, "Only commented lstlisting label should remain orphan");
+    assert.ok(orphans[0].message.includes("lst:commented"));
+    assert.equal(
+      rTex.json.mechanical_findings.filter((f) => f.rule === "ACA-26" || f.rule === "ACA-24").length,
+      0,
+      "LaTeX quote env and ``...'' quotes should be exempt from ACA-26/ACA-24"
+    );
+  });
+});
+
+test("P1-5: directory scan ignores installed skill folders across all 9 agent targets including .github/skills", () => {
+  withTempDir((dir) => {
+    const skillDirs = [
+      ".agents/skills/sinura",
+      ".claude/skills/sinura",
+      ".cursor/skills/sinura",
+      ".gemini/skills/sinura",
+      ".devin/skills/sinura",
+      ".kiro/skills/sinura",
+      ".qoder/skills/sinura",
+      ".windsurf/skills/sinura",
+      ".github/skills/sinura",
+    ];
+    for (const rel of skillDirs) {
+      const full = path.join(dir, rel);
+      fs.mkdirSync(full, { recursive: true });
+      fs.writeFileSync(
+        path.join(full, "SKILL.md"),
+        "# sinura\nDi era perkembangan teknologi — metode sempurna 🚀\n",
+        "utf8"
+      );
+    }
+    fs.writeFileSync(path.join(dir, "bab1.md"), "## Bab I\n\nSistem evaluasi berbasis bukti.\n", "utf8");
+
+    const res = runGuard(["check", "--strict", dir]);
+    assert.equal(res.status, 0);
+    assert.equal(res.json.status, "PASS");
+    assert.equal(res.json.files_scanned, 1);
+    assert.equal(res.json.mechanical_findings_count, 0);
+  });
+});
+
+test("Fase 5: configurable --abstract-min and --abstract-max bounds (ACA-11/ACA-33) preserve JSON compatibility and validate args", () => {
+  withTempDir((dir) => {
+    const abs120 = path.join(dir, "abs120.md");
+    fs.writeFileSync(abs120, `# Abstract\n\n${Array(120).fill("study").join(" ")}\n\nKeywords: a, b, c\n`, "utf8");
+
+    const rDefault = runGuard(["check", abs120]);
+    assert.equal(rDefault.json.abstracts[0].in_range, false);
+    assert.equal(rDefault.json.abstracts[0].in_range_150_250, false);
+    assert.equal(rDefault.json.mechanical_findings.filter((f) => f.rule === "ACA-33").length, 1);
+
+    const rCustom = runGuard(["check", abs120, "--abstract-min", "100", "--abstract-max", "150", "--strict"]);
+    assert.equal(rCustom.status, 0);
+    assert.equal(rCustom.json.status, "PASS");
+    assert.equal(rCustom.json.abstracts[0].in_range, true);
+    assert.deepEqual(rCustom.json.abstracts[0].expected_range, { min: 100, max: 150 });
+
+    const abs220 = path.join(dir, "abs220.md");
+    fs.writeFileSync(abs220, `# Abstract\n\n${Array(220).fill("study").join(" ")}\n\nKeywords: a, b, c\n`, "utf8");
+    const rMax200 = runGuard(["check", abs220, "--abstract-max=200", "--strict"]);
+    assert.equal(rMax200.status, 1);
+    assert.equal(rMax200.json.abstracts[0].in_range, false);
+    assert.equal(rMax200.json.abstracts[0].in_range_150_250, true);
+
+    assert.equal(runGuard(["check", abs120, "--abstract-min", "abc"]).status, 1);
+    assert.equal(runGuard(["check", abs120, "--abstract-min", "300", "--abstract-max", "100"]).status, 1);
+    assert.equal(runGuard(["check", abs120, "--unknown-flag"]).status, 1);
+    assert.equal(runGuard(["check", abs120, "--lang", "fr"]).status, 1);
+    assert.equal(runGuard(["check", abs120, "--venue", "blog"]).status, 1);
+  });
+});
+
+test("Fase 5: hardened BibTeX parity (ACA-33) supports natbib/biblatex commands, ignores @string/@comment, and protects multi-file chapters", () => {
+  withTempDir((dir) => {
+    const bib = [
+      "@string{ieee = {IEEE}}",
+      "@preamble{\"\\newcommand{\\noop}[1]{}\"}",
+      "@comment{@article{commented2020, author = {Ghost}}}",
+      "@article{alpha2024,",
+      "  author = {Alpha, A.},",
+      "  note = {Contact: alpha@university.edu}",
+      "}",
+      "@inproceedings(beta2025,",
+      "  author = {Beta, B.}",
+      ")",
+      "@book{gamma2024,",
+      "  author = {Gamma, G.}",
+      "}",
+      "@misc{delta2024,",
+      "  author = {Delta, D.}",
+      "}",
+      "@article{unused2024,",
+      "  author = {Unused, U.}",
+      "}",
+    ].join("\n");
+    fs.writeFileSync(path.join(dir, "refs.bib"), bib, "utf8");
+    fs.writeFileSync(path.join(dir, "archive.bib"), "@article{archived2020, author = {Old}}\n", "utf8");
+
+    const tex = [
+      "\\documentclass{IEEEtran}",
+      "\\begin{document}",
+      "See \\cite{NEEDED_01, alpha2024}, \\citep[see][p. 12]{alpha2024, beta2025}, \\citet*{gamma2024}, \\autocite[45]{delta2024}, and \\cite{ghost2025}.",
+      "\\bibliography{refs}",
+      "\\end{document}",
+    ].join("\n");
+    fs.writeFileSync(path.join(dir, "paper.tex"), tex, "utf8");
+
+    const rDir = runGuard(["check", dir]);
+    const aca33 = rDir.json.mechanical_findings.filter((f) => f.rule === "ACA-33");
+    assert.equal(aca33.length, 2, "Should flag only missing ghost2025 and unused unused2024 (ignoring archive.bib, @string, @comment, NEEDED_01)");
+    assert.ok(aca33.some((f) => f.message.includes("ghost2025")));
+    assert.ok(aca33.some((f) => f.message.includes("unused2024")));
+
+    // Multi-file chapter check must not false-flag unused entries from other chapters unless --check-unused-bib is passed
+    const chDir = path.join(dir, "thesis");
+    fs.mkdirSync(chDir);
+    fs.writeFileSync(path.join(chDir, "references.bib"), "@article{k1, author={A}}\n@article{k2, author={B}}\n", "utf8");
+    fs.writeFileSync(path.join(chDir, "bab1.tex"), "Rujukan awal \\parencites[10]{k1} dan \\cite{NEEDED_02}.\n", "utf8");
+    fs.writeFileSync(path.join(chDir, "bab2.tex"), "Rujukan lanjut \\textcite{k2}.\n", "utf8");
+
+    const rSingleChapter = runGuard(["check", "--strict", path.join(chDir, "bab1.tex")]);
+    assert.equal(rSingleChapter.status, 0);
+    assert.equal(rSingleChapter.json.mechanical_findings_count, 0, "Single chapter scan should not flag k2 from bab2 as unused");
+
+    const rSingleForceUnused = runGuard(["check", path.join(chDir, "bab1.tex"), "--check-unused-bib"]);
+    assert.equal(rSingleForceUnused.json.mechanical_findings.filter((f) => f.message.includes("k2")).length, 1);
+
+    // \nocite{*} suppresses unused entry warnings
+    const nociteDir = path.join(dir, "nocite");
+    fs.mkdirSync(nociteDir);
+    fs.writeFileSync(path.join(nociteDir, "refs.bib"), "@article{u1, author={A}}\n", "utf8");
+    fs.writeFileSync(path.join(nociteDir, "main.tex"), "\\documentclass{article}\n\\begin{document}\n\\nocite{*}\n\\end{document}\n", "utf8");
+    const rNocite = runGuard(["check", "--strict", nociteDir]);
+    assert.equal(rNocite.status, 0);
+    assert.equal(rNocite.json.mechanical_findings_count, 0);
+  });
+});
+
+test("Fase 5: opt-in Indonesian thesis voice check (ACA-25) flags body pronouns while exempting quotes, tables, English journals, and 'para penulis'", () => {
+  withTempDir((dir) => {
+    const fp = path.join(dir, "skripsi.md");
+    const md = [
+      "## Bab I",
+      "Pada bab ini saya merancang arsitektur antrean prioritas.",
+      "Metode kami diuji pada dua skenario simulasi.",
+      'Informan P1 menyatakan, "Saya menunggu verifikasi hingga dua jam."',
+      "Informan P2 menambahkan kutipan panjang:",
+      '"Kami sering mengalami kendala antrean',
+      'sehingga saya harus datang berulang kali."',
+      "> Menurut saya prosedur daring jauh lebih transparan.",
+      "| X1.1 | Saya merasa layanan mudah dipantau | Likert 1-5 |",
+      "Para penulis terdahulu dan penulis sebelumnya (Rahmawati, 2024) menemukan pola serupa.",
+      "Bagian kontribusi penulis dan biografi penulis disusun terpisah.",
+    ].join("\n");
+    fs.writeFileSync(fp, md, "utf8");
+
+    // Default off
+    assert.equal(runGuard(["check", fp]).json.mechanical_findings.filter((f) => f.rule === "ACA-25").length, 0);
+
+    // Enabled with --lang id --venue thesis
+    const rVoice = runGuard(["check", fp, "--lang", "id", "--venue", "thesis"]);
+    const aca25 = rVoice.json.mechanical_findings.filter((f) => f.rule === "ACA-25");
+    assert.equal(aca25.length, 2);
+    assert.deepEqual(
+      aca25.map((f) => f.line),
+      [2, 3]
+    );
+
+    // English journal voice stays clean
+    const enFp = path.join(dir, "journal.md");
+    fs.writeFileSync(enFp, "We propose a sparse-attention classifier for clinical triage.\n", "utf8");
+    const rEn = runGuard(["check", enFp, "--lang", "en", "--venue", "journal", "--strict"]);
+    assert.equal(rEn.status, 0);
+    assert.equal(rEn.json.mechanical_findings_count, 0);
+  });
+});
+
+test("Fase 5: opt-in --prose-lint flags repeated consecutive discourse openers (ACA-34) without flagging distinct openers or headings/tables", () => {
+  withTempDir((dir) => {
+    const fp = path.join(dir, "transitions.md");
+    const md = [
+      "## Bab I",
+      "",
+      "Oleh karena itu, antrean prioritas diterapkan pada layanan fakultas.",
+      "",
+      "Oleh karena itu, evaluasi dilakukan selama dua pekan.",
+      "",
+      "Sebaliknya, sistem manual tidak memisahkan urgensi dokumen.",
+      "",
+      "Tabel 4.1 merangkum waktu tunggu rata-rata.",
+      "",
+      "Tabel 4.2 merangkum skor kepuasan pengguna.",
+      "",
+      "Furthermore, the encoder preserves long-range context.",
+      "",
+      "## Bab II",
+      "",
+      "Furthermore, prior benchmarks show higher recall.",
+      "",
+      "Furthermore, sparse attention lowers memory cost.",
+    ].join("\n");
+    fs.writeFileSync(fp, md, "utf8");
+
+    // Off by default
+    assert.equal(runGuard(["check", fp]).json.mechanical_findings.filter((f) => f.rule === "ACA-34").length, 0);
+
+    // Enabled via --prose-lint
+    const rLint = runGuard(["check", fp, "--prose-lint"]);
+    const aca34 = rLint.json.mechanical_findings.filter((f) => f.rule === "ACA-34");
+    assert.equal(aca34.length, 2);
+    assert.deepEqual(
+      aca34.map((f) => f.line),
+      [5, 19]
+    );
+  });
+});
+
+test("Fase 7: --final and --fail-on-placeholders enforce zero open placeholders (and --final implies --strict)", () => {
+  withTempDir((dir) => {
+    const phFp = path.join(dir, "draft.md");
+    fs.writeFileSync(phFp, "Nilai akurasi aktual sebesar [DATA-01: akurasi uji].\n", "utf8");
+
+    assert.equal(runGuard(["check", "--strict", phFp]).status, 0);
+    assert.equal(runGuard(["check", "--final", phFp]).status, 1);
+    assert.equal(runGuard(["check", "--fail-on-placeholders", phFp]).status, 1);
+
+    const cleanFp = path.join(dir, "final.md");
+    fs.writeFileSync(cleanFp, "Nilai akurasi aktual sebesar 91,4% pada data uji terverifikasi.\n", "utf8");
+    assert.equal(runGuard(["check", "--final", cleanFp]).status, 0);
+
+    const warnOnlyFp = path.join(dir, "warn-only.md");
+    fs.writeFileSync(warnOnlyFp, "Di era perkembangan teknologi saat ini.\n", "utf8");
+    assert.equal(runGuard(["check", "--final", warnOnlyFp]).status, 1, "--final must also fail on warnings");
+    assert.equal(runGuard(["check", "--fail-on-placeholders", warnOnlyFp]).status, 0);
+  });
+});
+
+test("Fase 7: duplicate \\label{} detection works across files and lstlisting labels while ignoring commented labels", () => {
+  withTempDir((dir) => {
+    fs.writeFileSync(
+      path.join(dir, "bab1.tex"),
+      "\\section{Satu}\\label{tab:hasil}\n% \\label{tab:hasil}\n\\begin{lstlisting}[label=lst:core]\nx=1\n\\end{lstlisting}\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(dir, "bab2.tex"),
+      "\\section{Dua}\\label{tab:hasil}\n\\section{Tiga}\\label{lst:core}\n\\section{Empat}\\label{sec:unique}\n",
+      "utf8"
+    );
+
+    const res = runGuard(["check", dir]);
+    const dups = res.json.mechanical_findings.filter((f) => f.rule === "ACA-32" && f.message.includes("Duplicate"));
+    assert.equal(dups.length, 2);
+    assert.ok(dups.some((f) => f.message.includes("tab:hasil") && f.message.includes("bab1.tex:1")));
+    assert.ok(dups.some((f) => f.message.includes("lst:core") && f.message.includes("bab1.tex:3")));
+  });
+});
+
+test("Fase 7: multi-line tabularx column spec and Overleaf \\\\[PLACEHOLDER] compile hazard checks (ACA-32)", () => {
+  withTempDir((dir) => {
+    const badFp = path.join(dir, "bad-table.tex");
+    const badTex = [
+      "\\begin{tabularx}{\\textwidth}",
+      "  {|l|X|}",
+      "\\toprule",
+      "Method & Score \\\\",
+      "[DATA-01] & 10 \\\\",
+      "\\bottomrule",
+      "\\end{tabularx}",
+    ].join("\n");
+    fs.writeFileSync(badFp, badTex, "utf8");
+    const rBad = runGuard(["check", badFp]);
+    assert.equal(rBad.json.mechanical_findings.filter((f) => f.message.includes("Vertical grid")).length, 1);
+    assert.equal(rBad.json.mechanical_findings.filter((f) => f.message.includes("Unbraced placeholder")).length, 1);
+
+    const goodFp = path.join(dir, "good-table.tex");
+    const goodTex = [
+      "\\begin{tabularx}{\\textwidth}",
+      "  {>{\\raggedright\\arraybackslash}Xc}",
+      "\\toprule",
+      "Method & Score \\\\",
+      "\\midrule",
+      "[DATA-01] & 10 \\\\",
+      "{[DATA-02]} & $x_1 + y_2$ \\\\",
+      "\\bottomrule",
+      "\\end{tabularx}",
+    ].join("\n");
+    fs.writeFileSync(goodFp, goodTex, "utf8");
+    const rGood = runGuard(["check", "--strict", goodFp]);
+    assert.equal(rGood.status, 0);
+    assert.equal(rGood.json.mechanical_findings_count, 0);
+  });
+});
+
+test("Fase 7: .bib non-blocking reference quality metrics (5y/10y recency, primary venues, biblatex date, deterministic --ref-year)", () => {
+  withTempDir((dir) => {
+    const bib = [
+      "@article{a2024, author={A}, year={2024}}",
+      "@inproceedings{b2023, author={B}, date={2023-09-10}}",
+      "@conference{c2022, author={C}, year = 2022}",
+      "@book{d2010, author={D}, year={{2010}}}",
+    ].join("\n");
+    fs.writeFileSync(path.join(dir, "refs.bib"), bib, "utf8");
+    fs.writeFileSync(
+      path.join(dir, "paper.tex"),
+      "\\documentclass{article}\n\\begin{document}\nSee \\cite{a2024,b2023,c2022,d2010}.\n\\bibliography{refs}\n\\end{document}\n",
+      "utf8"
+    );
+
+    const res = runGuard(["check", dir, "--ref-year", "2026", "--strict"]);
+    assert.equal(res.status, 0);
+    assert.equal(res.json.status, "PASS");
+    assert.ok(res.json.reference_metrics);
+    assert.equal(res.json.reference_metrics.total_entries, 4);
+    assert.equal(res.json.reference_metrics.dated_entries, 4);
+    assert.equal(res.json.reference_metrics.recent_5y_pct, 75);
+    assert.equal(res.json.reference_metrics.recent_10y_pct, 75);
+    assert.equal(res.json.reference_metrics.primary_venue_pct, 75);
+
+    // No .bib -> reference_metrics cleanly omitted
+    const noBibDir = path.join(dir, "nobib");
+    fs.mkdirSync(noBibDir);
+    fs.writeFileSync(path.join(noBibDir, "note.md"), "Teks bersih.\n", "utf8");
+    const rNoBib = runGuard(["check", noBibDir]);
+    assert.equal("reference_metrics" in rNoBib.json, false);
+  });
+});
