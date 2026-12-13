@@ -11,7 +11,18 @@ Never invent metrics, sample sizes, test statistics, or $p$-values—insert `[DA
   - *t-test:* `t([df]) = [DATA-01], p = [DATA-02], d = [DATA-03], 95% CI [[DATA-04], [DATA-05]]`
   - *ANOVA:* `F([df1], [df2]) = [DATA-01], p = [DATA-02], \eta^2_p = [DATA-03]`
   - *Correlation / Regression:* `r([df]) = [DATA-01], p = [DATA-02]`; `R^2 = [DATA-03], F([df1], [df2]) = [DATA-04], p = [DATA-05]`
+- **Population, Sampling & Hypothesis Formulation (`ACA-16`, `ACA-20`):**
+  - Specify target population (`N = [DATA-XX]` if finite), sampling frame, technique (*probability*: simple random, stratified, cluster; *non-probability*: purposive, quota, snowball), inclusion/exclusion criteria, and sample-size rationale (e.g., power analysis / G*Power, Cochran, or Slovin when population is known) without inventing respondent counts.
+  - State statistical hypotheses explicitly (`H_0` vs. `H_a`), test direction (one-tailed vs. two-tailed), and significance level (e.g., $\alpha = 0.05$) before reporting test results.
 - **Survey Instrument Validation (SPSS / SEM / PLS):** Report actual validity tests (item-total correlation / AVE / loading factor) and reliability (Cronbach's alpha / Composite Reliability) against stated thresholds (e.g., $\alpha \ge 0.70$) without inflating borderline values.
+- **Classical Assumption Tests (OLS Regression / SPSS):** Report only tests applicable to the data design using `[DATA-XX]` placeholders when unsupplied:
+  - *Normality:* Kolmogorov–Smirnov or Shapiro–Wilk (`p = [DATA-01]`).
+  - *Multicollinearity:* Tolerance (`[DATA-02]`) and Variance Inflation Factor (`VIF = [DATA-03]`).
+  - *Heteroscedasticity:* Glejser, Breusch–Pagan, or White test (`p = [DATA-04]`).
+  - *Autocorrelation (Time-Series / Ordered Panel Only):* Durbin–Watson (`DW = [DATA-05]`) or Breusch–Godfrey; **do not** force autocorrelation tests onto purely cross-sectional survey questionnaires.
+- **SEM-PLS Reporting (SmartPLS / WarpPLS; modern Hair et al. guidelines):** Separate **Outer Model** (measurement) from **Inner Model** (structural) evaluation using `[DATA-XX]` when unsupplied:
+  - *Outer Model (Reflective):* Outer loadings (target $\ge 0.708$), Average Variance Extracted (`AVE` $\ge 0.50$), internal consistency via `rho_A` ($\rho_A$), Composite Reliability (`CR`), and Cronbach's alpha ($0.70\text{–}0.95$), plus **HTMT** ($< 0.85$ strict / $< 0.90$ liberal, bootstrap CI excluding 1) as primary discriminant validity evidence (report Fornell–Larcker only as secondary support if required by institutional guidelines). *(For formative constructs, report indicator weights, bootstrapping significance, collinearity `VIF`, and redundancy analysis.)*
+  - *Inner Model (Structural):* Predictor collinearity (`VIF` $< 3.0$ ideally), approximate model fit (`SRMR` $< 0.08$), standardized path coefficients ($\beta$) with bootstrapping $t$-statistic, exact $p$-value, and 95% confidence interval, explanatory power ($R^2$), effect size ($f^2$), and out-of-sample predictive power via **PLSpredict** (comparing PLS-SEM RMSE/MAE against linear benchmarks, alongside $Q^2$ where reported).
 - **Causal & Statistical Restraint:**
   - Never claim causation from observational or correlational designs (*"berhubungan dengan"* / *"associated with"*, not *"menyebabkan"* / *"causes"*).
   - Never call non-significant trends ($p > 0.05$) *"marginally significant"* to force a positive conclusion.
@@ -41,3 +52,19 @@ Avoid merely reciting table numbers (*"Nilai A adalah 80, nilai B adalah 85"*). 
 3. **Literature & Theory Reconnection (`ACA-07`, `ACA-21`):** Compare explicitly against Bab II / Related Work theories and prior State-of-the-Art studies—explain both convergence and divergence.
 4. **Counter-Arguments, Rival Explanations & Alternative Interpretations (Proactive Steel-Manning):** Explicitly surface plausible rival causes (e.g., confounders, selection bias, novelty/Hawthorne effects, or unmodeled domain shifts) or alternative conceptual readings of the same data. Evaluate each calmly using controls, supplementary evidence, or literature—or concede it transparently as a boundary condition rather than ignoring counter-evidence.
 5. **Edge Cases & Methodological Boundaries (`ACA-17`):** Acknowledge outliers, negative results, or threats to internal/external validity objectively without defensive excuses.
+
+## 4. Specialized Non-STEM Designs & Reporting Checklists (`ACA-02`, `ACA-20`, `ACA-22`)
+
+Apply discipline-native methodological conventions without forcing engineering or quantitative formulas where they do not belong:
+
+- **Legal Research (*Penelitian Hukum Normatif & Empiris*):**
+  - Distinguish **normative doctrinal** (*yuridis normatif*) from **empirical socio-legal** (*yuridis empiris*) designs, stating the active legal approach explicitly (*pendekatan perundang-undangan / statute, konseptual / conceptual, kasus / case, historis / historical, perbandingan / comparative*).
+  - Categorize sources strictly into **primary legal materials** (*bahan hukum primer*: statutes, court rulings, regulations), **secondary legal materials** (*bahan hukum sekunder*: doctrinal books, peer-reviewed law journals), and **tertiary legal materials** (*bahan hukum tersier*: legal dictionaries/encyclopedias). Verify exact statute numbers/articles (`ACA-01`, `ACA-05`); never invent article numbers (`[CITE-XX]`).
+- **Classroom Action Research (*Penelitian Tindakan Kelas / PTK*):**
+  - Structure iterative cycles explicitly (e.g., Kemmis & McTaggart: **Perencanaan -> Pelaksanaan -> Observasi -> Refleksi** across *Pra-Siklus*, *Siklus I*, *Siklus II*) with explicit mastery/success criteria (*indikator ketuntasan belajar*) defined upfront (`ACA-20`).
+  - Report actual student counts, classical mastery percentages, and observation scores strictly from author-supplied classroom records (`[DATA-XX]`, `ACA-02`).
+- **Health & Social Science Reporting Checklists (EQUATOR Network):**
+  - **CONSORT 2025** (*Consolidated Standards of Reporting Trials*, 30-item checklist): mandatory scaffold for randomized controlled trials (randomization, allocation concealment, blinding, harms, protocol registration, data sharing).
+  - **STROBE** (*Strengthening the Reporting of Observational Studies in Epidemiology*): cohort, case-control, and cross-sectional observational studies (participant flow, confounder control, missing-data handling).
+  - **COREQ** (*Consolidated Criteria for Reporting Qualitative Research*): interviews and focus groups (researcher reflexivity, sampling, setting, coding tree, participant checking).
+  - Mark all unsupplied participant flow counts, registration IDs, or checklist details with `[DATA-XX]` / `[SPEC-XX]`.

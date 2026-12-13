@@ -21,6 +21,6 @@ npx sinura ledger examples/paper-overleaf-clean.tex
 | File | Expected Guard Status | What It Demonstrates |
 | :--- | :--- | :--- |
 | `thesis-draft-flawed.md` | `WARNINGS` | Short abstract (`ACA-33`), cosmic opener (`ACA-23`), hype words (`ACA-24`), em-dash (`ACA-26`), emoji (`ACA-27`), static positional ref (`ACA-32`), plus semantic violations (`ACA-01`, `ACA-02`, `ACA-25`). |
-| `thesis-draft-clean.md` | `PASS-WITH-PLACEHOLDERS` | Valid 150–250 word IMRaD abstract, formal EYD V objective-passive prose, zero fabricated claims, explicit table numbering, and tracked `[CITE-XX]` / `[DATA-XX]` placeholders (`0` mechanical warnings). |
+| `thesis-draft-clean.md` | `PASS-WITH-PLACEHOLDERS` | Valid 150–250 word IMRaD abstract, formal EYD V objective-passive prose, zero fabricated claims, explicit paired `Tabel 1.1`, and tracked `[CITE-XX]` / `[DATA-XX]` placeholders (`0` mechanical warnings). |
 | `paper-overleaf-flawed.tex` | `WARNINGS` | Short LaTeX abstract (`ACA-33`), vertical grid lines & `\hline` (`ACA-32`), orphan `\ref{tab:missing}` (`ACA-32`), LaTeX `---` (`ACA-26`), static positional ref (`ACA-32`), and subjective hype (`ACA-24`). |
-| `paper-overleaf-clean.tex` | `PASS-WITH-PLACEHOLDERS` | Valid 150–250 word LaTeX abstract with `\textit{}`/`\textbf{}`, `booktabs` + `tabularx` without vertical bars, numbered equation + glossary, valid `\eqref{}`/`\ref{}`, and `\cite{NEEDED_01}` / `[DATA-XX]` placeholders (`0` mechanical warnings). |
+| `paper-overleaf-clean.tex` | `PASS-WITH-PLACEHOLDERS` | Valid 150–250 word plain-prose `IEEEtran` abstract, `booktabs` + `tabularx` without vertical bars, numbered equation + glossary, valid `\eqref{}`/`\ref{}`, and `\cite{NEEDED_01}` / `[DATA-XX]` placeholders (`0` mechanical warnings). |

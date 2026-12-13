@@ -55,15 +55,15 @@
 
 ### Tier 3: Quality Locks (`ACA-23`–`ACA-36` — Prose & Document Hygiene)
 - **ACA-23:** Forbid cosmic clichés & universal generalizations (*"Di era perkembangan teknologi..."*, *"Dewasa ini..."*, *"Semua orang tahu..."*, *"Everyone knows..."*).
-- **ACA-24:** Forbid hyperbolic hype adjectives (*revolusioner, sempurna, tercanggih, sangat optimal, game-changer, seamless, cutting-edge*).
+- **ACA-24:** Forbid hyperbolic hype adjectives (*revolusioner, sempurna, tercanggih, sangat optimal, game-changer, seamless, cutting-edge*). Technical terms (*pembakaran sempurna*) are exempt.
 - **ACA-25 (Venue-Aware Voice):** For Indonesian thesis/skripsi, enforce objective-passive voice (*dilakukan, dirancang, penelitian ini*) and forbid first-person pronouns (*saya, kami, kita, penulis*). For international English journals, match venue norms (active *"We propose..."* only where standard; otherwise *"This study..."*).
-- **ACA-26:** Forbid em-dashes (`—`) and en-dashes (`–`) for parenthetical clauses; use commas, colons, semicolons, or single hyphens (`-`).
+- **ACA-26:** House style (EYD V permits *tanda pisah*): avoid new em/en-dashes for parenthetical clauses; use commas, colons, or parentheses, never a hyphen. Keep dashes in quotes, titles, and ranges.
 - **ACA-27:** Zero emojis, decorative icons, or casual pictographs in manuscript prose or tables.
 - **ACA-28:** Never leave floating bullet lists without an introductory sentence and a concluding synthesis.
 - **ACA-29:** Narrative paragraphs must contain at least 3 cohesive sentences.
 - **ACA-30:** Enforce formal Indonesian (EYD V / KBBI) with italicized unassimilated foreign terms, or consistent US/UK academic English.
 - **ACA-31:** Expand every acronym on first appearance per chapter and format units consistently (`10 ms`, `98,5%`).
-- **ACA-32:** Place Table captions above tables and Figure captions below figures, ending captions with a period (`.`) by default for Indonesian theses (follow faculty guidelines if different); reference by explicit number (*"Tabel 2.1"*, *"Gambar 3.2"*), never *"tabel di atas"* / *"di bawah ini"*. Keep pages dense without large blank gaps (split tall flowcharts into 2 sequential parts with an off-page connector), format formulas for MS Word **Insert -> Equation** (not flat text), and structure *Kerangka Pemikiran* as points (**Masalah -> Kesempatan -> Pendekatan -> Pemecahan Masalah**) plus *Pohon Hubungan Penelitian* when applicable.
+- **ACA-32:** Place Table captions above tables and Figure captions below figures; reference by explicit number (*"Tabel 2.1"*, *"Gambar 3.2"*), never *"tabel di atas"* / *"di bawah ini"*. In LaTeX (only if requested), use `booktabs` and `\label{}`/`\ref{}`. Caption punctuation, page layout, and *Kerangka Pemikiran* format follow the faculty guideline (`ACA-11`); type formulas with Word **Insert -> Equation**.
 - **ACA-33:** Write IMRaD abstracts in **150–250 words** with 3–5 alphabetically ordered keywords, and match bibliography syntax to the selected citation style.
 - **ACA-34:** Vary paragraph transitions; never repeat identical openers across consecutive paragraphs.
 - **ACA-35 (In-App Adaptation):** Deliver clean, copy-paste-ready Word/Google Docs prose (no raw LaTeX syntax unless requested), track open placeholders across turns, and keep AI disclosure notes outside manuscript body chapters (place only in a dedicated *Declaration of Generative AI* / *Acknowledgments* section if required).

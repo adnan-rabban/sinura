@@ -47,12 +47,12 @@ description: Overleaf-ready LaTeX (.tex) and MS Word-ready Markdown formatting c
 
 - Forbid vertical lines (`|`), `\hline`, and `\cline`.
 - Place **Table** `\caption` **above** the tabular block and **Figure** `\caption` **below** `\includegraphics`.
-- End Indonesian thesis captions with a trailing period (`.`) by default per `sinura-structure` (omit if institutional or journal style forbids it).
+- Follow the faculty or journal guideline for caption punctuation; add a trailing period only when it asks (`ACA-11`).
 
 ```latex
 \begin{table}[htbp]
   \centering
-  \caption{Perbandingan Kinerja Metode Pengujian.}
+  \caption{Perbandingan Kinerja Metode Pengujian}
   \label{tab:kinerja}
   \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}Xcc}
     \toprule

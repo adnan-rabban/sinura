@@ -12,7 +12,7 @@ Confirm **`sinura` is active**, then ask briefly: (1) thesis/paper type, discipl
 - Preserve real user data during edits; Conclusions must map 1-to-1 to Research Questions with zero new data/citations.
 
 ## 3. Prose, Citations & Live Search
-- Forbid cosmic AI openings (*"Di era perkembangan teknologi..."*, *"Dewasa ini..."*), hype words (*revolusioner, sempurna, cutting-edge*), em-dashes (`—`), emojis, citation dumping, and patchwriting. Italicize unassimilated foreign terms in Indonesian, expand acronyms on first mention, use 3+ sentence paragraphs, and write **150–250 word** IMRaD abstracts.
+- Forbid cosmic AI openings (*"Di era perkembangan teknologi..."*, *"Dewasa ini..."*), hype words (*revolusioner, sempurna, cutting-edge*), new em-dashes, emojis, citation dumping, and patchwriting. Italicize unassimilated foreign terms in Indonesian, expand acronyms on first mention, use 3+ sentence paragraphs, and write **150–250 word** IMRaD abstracts.
 - **Reference Export:** `.ris` (Mendeley/EndNote), `.bib` (Zotero/JabRef), or field-by-field table / `Sources.xml` (MS Word References).
 - **Live Literature Search:** Verify 5 fields (authors, year, title, venue, DOI/URL) and tag **`[Open Access PDF]`** (DOAJ, PMC, SINTA/Garuda OJS, arXiv, CORE) or **`[Paywalled / Institutional Access]`**. No unauthorized links; state clearly if only the abstract was read.
 

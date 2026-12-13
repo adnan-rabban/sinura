@@ -23,9 +23,9 @@ Preventive anti-slop filter (`during`), read-only manuscript auditor (`after`), 
 | :--- | :--- | :--- |
 | `SKILL.md` (Core) | 36 rules (`ACA-01`–`ACA-36`), modes, rigor dials, Trust Boundary, Adaptive Delivery Gate, Ledger | Always loaded |
 | `scripts/manuscript-guard.cjs` | Zero-dependency offline CLI (`check`, `ledger`, `self-test`) for `.md` / `.tex` files | Auditing or verifying manuscript files locally |
-| `resources/01-prose-eyd-english.md` | EYD V / KBBI & Academic English before/after rewrites, overclaiming guards, deductive/inductive flow, non-verbatim conclusions, SI units | Polishing prose, fixing AI slop, or auditing language |
-| `resources/02-citation-bib-styles.md` | Citation styles (IEEE, APA 7th, Harvard, Vancouver, Chicago, MLA 9th), primary/secondary balance, Mendeley/Zotero/EndNote/JabRef/Word exports & live search | Formatting citations, exporting references, or literature reviews |
-| `resources/03-research-methods-reporting.md` | Quantitative statistical reporting (APA/IEEE, effect sizes, causal restraint), qualitative rigor & 5-move Discussion with rival explanations | Drafting or auditing Methodology, Results, or Discussion |
+| `resources/01-prose-eyd-english.md` | EYD V / KBBI watchlist & Academic English rewrites, section-level paragraph blueprints (Swales CARS), academic hedging table, optional style calibration (`ACA-10`), non-verbatim conclusions, SI units | Polishing prose, fixing AI slop, or auditing language |
+| `resources/02-citation-bib-styles.md` | Citation styles (IEEE, APA 7th, Harvard, Vancouver, Chicago, MLA 9th), claim-to-citation faithfulness, ethical similarity reduction, reference manager exports, live search & pre-drafting literature synthesis matrix / thematic grouping | Formatting citations, exporting references, or synthesizing literature |
+| `resources/03-research-methods-reporting.md` | Quantitative reporting (sampling/hypotheses, APA/IEEE, OLS classical assumptions, modern SEM-PLS), qualitative rigor, legal research, PTK, CONSORT 2025/STROBE/COREQ & 5-move Discussion | Drafting or auditing Methodology, Results, or Discussion |
 | `resources/04-slr-rnd-journal-submission.md` | Research Gap taxonomy & hidden-assumptions check, Variable Operationalization Matrix, R&D (ADDIE/4D/DSR), PRISMA 2020 SLR, Thesis-to-Journal compression, Q1 Back-Matter & conflicting reviewers | Designing instruments, R&D theses, SLRs, or Q1 journal submissions |
 | `sinura-structure` (sibling skill) | 3 venue tracks: Skripsi/Tesis (6-Bab / 5-Bab / Sempro), Q1 Journal IMRaD, Defense/Rebuttal | Outlining or drafting chapters, abstracts, or journal sections |
 | `sinura-latex` (sibling skill) | Overleaf `.tex`, `booktabs`, numbered equations, `\label`/`\ref`, `.tex` ↔ Word-ready `.md` | Generating or converting LaTeX / Overleaf manuscripts |
@@ -98,9 +98,9 @@ Any unresolved Tier 1 violation forces `DELIVERY GATE: FAIL`.
 ### Tier 3: Quality Locks (`ACA-23`–`ACA-36`: Prose, Formatting & Transparency)
 
 - **ACA-23:** Forbid cosmic openings, filler clichés, and unsupported universal generalizations (*"Di era perkembangan teknologi..."*, *"Dewasa ini..."*, *"Tidak dapat dipungkiri..."*, *"Semua orang tahu..."*, *"In today's rapidly evolving..."*, *"Everyone knows..."*).
-- **ACA-24:** Forbid hyperbolic hype adjectives (*revolusioner, sempurna, tercanggih, sangat optimal, game-changer, seamless, cutting-edge*, subjective *state-of-the-art*).
+- **ACA-24:** Forbid hyperbolic hype adjectives (*revolusioner, sempurna, tercanggih, sangat optimal, game-changer, seamless, cutting-edge*, subjective *state-of-the-art*). Established technical terms (*pembakaran sempurna*, *metamorfosis sempurna*, *seamless pipe*) are not hype.
 - **ACA-25:** **Venue-Aware Voice:** For Indonesian thesis/skripsi, enforce objective-passive voice (*dilakukan, dirancang, penelitian ini*) and forbid first-person pronouns (*saya, kami, kita, penulis*). For international English journals, match venue conventions (active *"We propose..."* is permitted when standard for IEEE/ACM/Springer/Elsevier; otherwise default to neutral *"This study..."*).
-- **ACA-26:** Forbid em-dashes (`—`) and en-dashes (`–`) for parenthetical clauses; use commas, colons, semicolons, or single hyphens (`-`). Exception: numeric ranges (*"sampai dengan"*).
+- **ACA-26:** House style, not an EYD V rule: in newly drafted prose, avoid em-dashes (`—`) and en-dashes (`–`) for parenthetical clauses; rewrite with commas, colons, or parentheses, never with a hyphen (`-`), which is not a parenthetical mark. EYD V permits *tanda pisah*, so keep dashes in quotations, source titles, and ranges (*"sampai dengan"*), and keep the author's usage when institutional guidelines allow it (`ACA-11`).
 - **ACA-27:** Zero emojis, decorative icons, or non-academic pictographs in prose, tables, or code comments.
 - **ACA-28:** Never leave floating bullet lists without an introductory lead-in sentence and a concluding synthesis.
 - **ACA-29:** Narrative paragraphs must contain at least 3 cohesive sentences (exempt: equation glossaries, captions, list items, structural transitions).
@@ -135,7 +135,7 @@ Any unresolved Tier 1 violation forces `DELIVERY GATE: FAIL`.
 
 ### AI Assistance & Verification Note (`ACA-35`)
 
-> **AI Assistance & Verification Note:** Draft/audit assisted by AI under `sinura` governance (`manuscript-guard.cjs` + internal review). No citations, metrics, or experimental logs were fabricated. Author verification is required for all open placeholders before submission. *(Keep outside manuscript body chapters; move any required disclosure to the journal/faculty's designated Declaration of Generative AI or Acknowledgments section.)*
+> **AI Assistance & Verification Note:** Draft/audit assisted by AI under `sinura` governance (`manuscript-guard.cjs` + internal review). No citations, metrics, or experimental logs were fabricated. Author verification is required for all open placeholders before submission. *(Check your institution's or venue's generative AI policy before submission; keep outside manuscript body chapters and move any required disclosure to the designated Declaration of Generative AI or Acknowledgments section.)*
 
 ## Step 4: Adaptive Delivery Gate (`ACA-36`)
 

@@ -24,7 +24,7 @@ Every contribution must preserve the four properties that keep `sinura` fast, au
 | `skills/sinura-latex/SKILL.md` | Overleaf `.tex` hygiene, `booktabs`/`tabularx`, numbered equations, dynamic `\label`/`\ref`, and `.tex` <-> Word Markdown. |
 | `docs/sinura-office-prompt.md` & `docs/sinura-lite.md` | Standalone no-terminal prompts for Word, Google Docs, and web chat (strict token/char caps). |
 | `cli/` | Interactive TUI installer, target registry (`cli/targets.mjs`), and read-only `--doctor` diagnostics. |
-| `examples/` & `tests/` | Flawed vs. clean reference manuscripts, contract validator (`validate-skills.mjs`), TDD suites, and 9 golden evals (`eval-prompts.md`). |
+| `examples/` & `tests/` | Flawed vs. clean reference manuscripts, contract validator (`validate-skills.mjs`), TDD suites, and 10 golden evals (`eval-prompts.md`). |
 
 ## Local Development & Verification
 

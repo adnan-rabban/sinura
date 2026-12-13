@@ -5,7 +5,7 @@ compatibility: Companion to sinura core (ACA-01 to ACA-36); works with any Markd
 metadata:
   author: Adnan Rabbani
   version: "1.0.0"
-description: Multi-venue manuscript architecture companion for sinura covering 3 distinct tracks: Indonesian Thesis/Skripsi/Tesis/Disertasi (6-chapter default, 5-chapter institutional adaptation, Seminar Proposal, R&D ADDIE/4D/DSR, Variable Operationalization Matrix, abstrak), International Q1 Journal Papers (IMRaD, PRISMA 2020 SLR, Thesis-to-Journal compression, Highlights, Cover Letter, Back-Matter Declarations), and Defense/Sidang & Complex Peer-Review Rebuttals (revisi dosen pembimbing, conflicting reviewers). Use when outlining or drafting chapters, abstracts, SLRs, or journal submissions. Load with the sinura core.
+description: Multi-venue manuscript architecture companion for sinura covering 3 distinct tracks: Indonesian Thesis/Skripsi/Tesis/Disertasi (6-chapter default for engineering/CS, 5-chapter default for other disciplines, Seminar Proposal, R&D ADDIE/4D/DSR, Variable Operationalization Matrix, abstrak), International Q1 Journal Papers (IMRaD, PRISMA 2020 SLR, Thesis-to-Journal compression, Highlights, Cover Letter, Back-Matter Declarations), and Defense/Sidang & Complex Peer-Review Rebuttals (revisi dosen pembimbing, conflicting reviewers). Use when outlining or drafting chapters, abstracts, SLRs, or journal submissions. Load with the sinura core.
 ---
 # sinura-structure
 
@@ -24,7 +24,9 @@ Write a single cohesive paragraph (**150–250 words**) moving strictly through 
 3. **Results:** Primary empirical outcomes (or `[DATA-XX]` if unsupplied, `ACA-02`).
 4. **Conclusion / Contribution:** Key takeaway and practical/theoretical impact.
 
-## Track A: Skripsi / Tesis / Disertasi (Default 6-Bab & 5-Bab Adaptation)
+## Track A: Skripsi / Tesis / Disertasi (6-Bab & 5-Bab)
+
+The Bab I–VI blueprints below follow the 6-Bab layout (engineering/CS default). For the 5-Bab layout (default for other disciplines), use the mapping under **Institutional Adaptations**.
 
 ### Bab I: Pendahuluan
 - **1.1 Latar Belakang (4-Block Inverted Pyramid):** *Das Sollen* (ideal state) -> *Das Sein* (empirical reality/problem) -> *Research Gap* (defensible methodological, empirical, theoretical, contextual-boundary, or engineering trade-off gap; never merely *"belum pernah diteliti di kampus X"*) -> *Proposed Solution*.
@@ -37,7 +39,7 @@ Write a single cohesive paragraph (**150–250 words**) moving strictly through 
 ### Bab II: Tinjauan Pustaka / Teori Dasar
 - **State-of-the-Art (SoA) Matrix:** 3–6 prior studies (prioritizing primary empirical papers over secondary textbooks) comparing method, dataset/object, result, hidden assumptions, and limitation (`ACA-12`), ending with `Penelitian Ini ([TAHUN])` (`ACA-13`).
 - **Fundamental Theories:** Include strictly theories actively used in Bab III–V (`ACA-07`).
-- **Kerangka Pemikiran & Pohon Hubungan Penelitian:** Present *Kerangka Pemikiran* in structured point format (**Masalah -> Kesempatan/Peluang -> Pendekatan -> Pemecahan Masalah**) and support a **Pohon Hubungan Penelitian** linking prior studies, theories, variables, and the proposed study (adapt if faculty guidelines specify a different layout, `ACA-11`).
+- **Kerangka Pemikiran:** Connect problem, theory, variables or focus, and the proposed study in the layout the faculty guideline specifies (`ACA-11`). Only when the guideline or supervisor asks for them, use the point format (**Masalah -> Kesempatan/Peluang -> Pendekatan -> Pemecahan Masalah**) or add a **Pohon Hubungan Penelitian**.
 
 ### Bab III: Metode Penelitian
 - **Alur Penelitian:** Flowchart + step-by-step narrative (`ACA-14`).
@@ -58,9 +60,19 @@ Write a single cohesive paragraph (**150–250 words**) moving strictly through 
 
 ### Institutional Adaptations (`ACA-11`)
 - **Seminar Proposal (Sempro):** Deliver Abstract + Bab I–III + Daftar Pustaka + Jadwal Penelitian.
-- **5-Chapter Layout:** Merge *Perancangan & Implementasi* into Bab III (*Metode & Perancangan*) or into Bab IV (*Implementasi, Hasil, dan Pembahasan*) without relaxing Tier 1/2 rules.
+- **5-Chapter Layout:** Apply the mapping below without relaxing Tier 1/2 rules.
+
+| 5-Bab | Non-engineering | Engineering / Computing (when the faculty requires 5 chapters) |
+| :--- | :--- | :--- |
+| I Pendahuluan | Bab I blueprint | Bab I blueprint |
+| II Tinjauan Pustaka | Bab II blueprint | Bab II blueprint |
+| III Metode Penelitian | Bab III blueprint, plus field preparation and instrument deployment | Bab III blueprint, plus design from Bab IV (*Metode & Perancangan*) |
+| IV Hasil dan Pembahasan | Research object profile, then Bab V blueprint | Implementation from Bab IV, then Bab V blueprint |
+| V Penutup | Bab VI blueprint, numbered 5.1 and 5.2 | Bab VI blueprint, numbered 5.1 and 5.2 |
+
 - **No Faculty Guideline Fallback:** When a student does not yet have a faculty guideline PDF, default cleanly to **5-Bab + APA 7th** (Pendahuluan -> Tinjauan Pustaka -> Metode Penelitian -> Hasil dan Pembahasan -> Penutup) for non-engineering disciplines, or **6-Bab + IEEE** for engineering/CS, and restructure seamlessly later if guidelines are provided.
-- **Indonesian Thesis Layout & Word Formatting:** End figure/table captions with a period (`.`) by default (e.g., *Gambar 2.1 Kerangka Pemikiran.*, unless faculty guidelines omit it); keep pages densely balanced without large empty gaps (split tall flowcharts into **2 sequential parts** linked with an off-page connector); and format mathematical formulas for Microsoft Word's native **Insert -> Equation** (UnicodeMath/OMML-ready) with right-aligned equation numbers rather than flat text or screenshots.
+- **Non-Thesis Final Assignments (*Tugas Akhir Non-Skripsi*, Permendiktisaintek No. 39/2025 Art. 18–19):** For undergraduate (*Sarjana/Sarjana Terapan*) or master's (*Magister/Magister Terapan*) final assignments delivered as an individual or team **prototype, applied project, or equivalent capstone artifact**, adapt headings to the institutional rubric (typically: *Problem & User Needs -> Design & Artifact Architecture -> Implementation / Build -> Verification & User Acceptance Testing -> Reflection, Individual Contribution & Limitations*) while keeping all Tier 1 zero-fabrication locks (`[DATA-XX]`, `[SPEC-XX]`, `[METHOD-XX]`) and objective evaluation criteria (`ACA-20`) strictly intact.
+- **Indonesian Thesis Layout & Word Formatting:** Follow the faculty guideline for caption punctuation and page layout (`ACA-11`); add a trailing caption period or split tall flowcharts into linked parts only when it asks. Format mathematical formulas for Microsoft Word's native **Insert -> Equation** (UnicodeMath/OMML-ready) with right-aligned equation numbers rather than flat text or screenshots.
 
 ## Track B: International Journal Paper (Q1 IMRaD)
 
