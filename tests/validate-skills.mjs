@@ -59,7 +59,42 @@ function walkFiles(dir, out = []) {
   return out;
 }
 
-function parseSimpleFrontmatter(txt) {
+function validateYamlScalar(rawVal, key, rel) {
+  if (rawVal.startsWith("'")) {
+    if (rawVal.length < 2 || !rawVal.endsWith("'")) {
+      errors.push(`Unclosed single-quoted YAML value for '${key}' in ${rel}`);
+      return rawVal.slice(1);
+    }
+    const inner = rawVal.slice(1, -1);
+    if (inner.replace(/''/g, "").includes("'")) {
+      errors.push(`Unescaped single quote inside single-quoted YAML '${key}' in ${rel}`);
+    }
+    return inner.replace(/''/g, "'");
+  }
+  if (rawVal.startsWith('"')) {
+    if (rawVal.length < 2 || !rawVal.endsWith('"')) {
+      errors.push(`Unclosed double-quoted YAML value for '${key}' in ${rel}`);
+      return rawVal.slice(1);
+    }
+    const inner = rawVal.slice(1, -1);
+    if (/\\(?![\\"/bfnrtuUxN_LP0abev\t ])/.test(inner)) {
+      errors.push(`Invalid backslash escape inside double-quoted YAML '${key}' in ${rel} (use single quotes for LaTeX macros)`);
+    }
+    return inner;
+  }
+  if (/:\s|:$/.test(rawVal)) {
+    errors.push(`Unquoted YAML scalar for '${key}' in ${rel} contains ': ' or trailing ':' (breaks strict YAML 1.2 parsers; quote the value)`);
+  }
+  if (/\s#/.test(rawVal)) {
+    errors.push(`Unquoted YAML scalar for '${key}' in ${rel} contains ' #' comment token (quote the value)`);
+  }
+  if (/^[\[{&*!|>%@`?]/.test(rawVal)) {
+    errors.push(`Unquoted YAML scalar for '${key}' in ${rel} starts with a reserved YAML indicator (quote the value)`);
+  }
+  return rawVal;
+}
+
+function parseSimpleFrontmatter(txt, rel) {
   const m = txt.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
   if (!m) return null;
   const lines = m[1].split(/\r?\n/);
@@ -70,8 +105,8 @@ function parseSimpleFrontmatter(txt) {
     if (/^\s{2,}[a-zA-Z0-9_-]+:/.test(line) && currentMap) {
       const idx = line.indexOf(":");
       const k = line.slice(0, idx).trim();
-      const v = line.slice(idx + 1).trim().replace(/^["']|["']$/g, "");
-      data[currentMap][k] = v;
+      const rawV = line.slice(idx + 1).trim();
+      data[currentMap][k] = validateYamlScalar(rawV, `${currentMap}.${k}`, rel);
       continue;
     }
     const idx = line.indexOf(":");
@@ -82,7 +117,7 @@ function parseSimpleFrontmatter(txt) {
       data[key] = {};
       currentMap = key;
     } else {
-      data[key] = val.replace(/^["']|["']$/g, "");
+      data[key] = validateYamlScalar(val, key, rel);
       currentMap = null;
     }
   }
@@ -118,7 +153,7 @@ for (const s of EXPECTED_SKILLS) {
     continue;
   }
   const txt = fs.readFileSync(fp, "utf8");
-  const fm = parseSimpleFrontmatter(txt);
+  const fm = parseSimpleFrontmatter(txt, rel);
   if (!fm) {
     errors.push(`Missing or malformed YAML frontmatter in ${rel}`);
     continue;

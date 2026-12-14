@@ -1,11 +1,11 @@
 ---
 name: sinura
 license: MIT
-compatibility: Zero-dependency Node.js >= 20 for local scripts/manuscript-guard.cjs; works offline or in-app (Word, Google Docs, web chat) without a terminal.
+compatibility: 'Zero-dependency Node.js >= 20 for local scripts/manuscript-guard.cjs; works offline or in-app (Word, Google Docs, web chat) without a terminal.'
 metadata:
   author: Adnan Rabbani
   version: "1.1.0"
-description: Core academic integrity engine for sinura: 36-rule anti-slop filter (ACA-01 to ACA-36), rigor dials, 3-mode workflows (during, after, defend), Trust Boundary, Manuscript State Ledger, Adaptive Delivery Gate, and offline manuscript-guard.cjs validator. Invoke sinura as the single main entry point whenever writing, structuring, auditing, or defending academic manuscripts in Indonesian or English (skripsi, tesis, disertasi, tugas akhir, seminar proposal, abstracts, journal papers); loads sinura-structure and sinura-latex on demand.
+description: 'Core academic integrity engine for sinura: 36-rule anti-slop filter (ACA-01 to ACA-36), rigor dials, 3-mode workflows (during, after, defend), Trust Boundary, Manuscript State Ledger, Adaptive Delivery Gate, and offline manuscript-guard.cjs validator. Invoke sinura as the single main entry point whenever writing, structuring, auditing, or defending academic manuscripts in Indonesian or English (skripsi, tesis, disertasi, tugas akhir, seminar proposal, abstracts, journal papers); loads sinura-structure and sinura-latex on demand.'
 ---
 # sinura
 
