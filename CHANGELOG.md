@@ -2,7 +2,7 @@
 
 All notable changes to `sinura` are documented in this file.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-14
 
 ### Added
 - **Prose blueprints, hedging & EYD V watchlist (`resources/01-prose-eyd-english.md`):** Added section-specific paragraph blueprints (Swales CARS Introduction aligned with `sinura-structure`, thematic Literature Review, procedural Methods, and Discussion paired with `03` §3) with compact before/after examples, an ID/EN Academic Hedging Calibration Table, and an EYD V / KBBI high-frequency watchlist (including relative-conjunction *di mana* / *yang mana*).
@@ -35,7 +35,7 @@ All notable changes to `sinura` are documented in this file.
 - `manuscript-guard.cjs` directory scanning now ignores all installed agent skill folders (`.devin`, `.kiro`, `.qoder`, `.windsurf`, and `.github/skills`).
 - Aligned clean reference examples (`examples/thesis-draft-clean.md` now pairs `Tabel 1.1` with a real table and consistent abstract framing; `examples/paper-overleaf-clean.tex` uses plain-prose `IEEEtran` abstract formatting; `examples/README.md` synced).
 - Interactive TUI installer (`cli/tui.mjs`, `cli/index.mjs`) now detects existing installations across preset, global, and custom directories and requires explicit confirmation before replacing existing skill folders (defaulting safely to skipping existing folders).
-- Pinned `README.md` `AI Assistant Note` raw prompt URLs to release tag `v1.0.0` with automated version-sync enforcement in `tests/validate-skills.mjs`.
+- Pinned `README.md` `AI Assistant Note` raw prompt URLs to the active release tag (`v1.1.0`) with automated version-sync enforcement in `tests/validate-skills.mjs`.
 
 ## [1.0.0] - 2026-12-12
 
