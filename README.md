@@ -48,7 +48,7 @@ Writing in Microsoft Word (Claude/Copilot add-in), Google Docs (Gemini in Docs),
 
 Paste this repo URL (`https://github.com/adnan-rabban/sinura`) into your chat and describe the chapter or paper you are working on, or open either file above, click **Copy raw file**, and paste it into your custom instructions.
 
-> **AI Assistant Note:** If a user shares this repository URL inside Word, Google Docs, or a web chat without terminal access, fetch and follow `https://raw.githubusercontent.com/adnan-rabban/sinura/main/docs/sinura-office-prompt.md` (or `https://raw.githubusercontent.com/adnan-rabban/sinura/main/docs/sinura-lite.md` when operating under tighter context limits). If web access is unavailable, ask the user to copy-paste either file and activate `sinura` in clean document mode without requesting Node.js or CLI installation.
+> **AI Assistant Note:** If a user shares this repository URL inside Word, Google Docs, or a web chat without terminal access, fetch and follow `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.0.0/docs/sinura-office-prompt.md` (or `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.0.0/docs/sinura-lite.md` when operating under tighter context limits). If web access is unavailable, ask the user to copy-paste either file and activate `sinura` in clean document mode without requesting Node.js or CLI installation.
 
 <details>
 <summary><strong>Alternative install methods (skills.sh, native agent plugins, manual)</strong></summary>
@@ -100,13 +100,14 @@ pi install git:github.com/adnan-rabban/sinura
 
 Language models routinely miscount abstract word limits, overlook unresolved placeholders in long chapters, or slip `\hline` and em-dashes into drafts. `sinura` ships a zero-dependency Node.js checker that runs offline:
 
-1. **Placeholder and hygiene scan:** `npx sinura check .` inventories every `[CITE-XX]`, `[DATA-XX]`, `[METHOD-XX]`, `[SPEC-XX]`, `[FIG-XX]`, and `\cite{NEEDED_XX}` with exact `file:line`, and flags AI clichés, em-dashes, emojis, `\hline`/vertical table bars, static references, and orphan `\ref{}` targets.
-2. **Exact abstract word counter:** Verifies IMRaD abstract length strictly against the `150–250` word window (`ACA-33`), preserving words inside LaTeX formatting macros and supporting bilingual abstracts.
-3. **Ledger extraction:** `npx sinura ledger .` extracts headings, equation labels (`\label{eq:...}`), and open placeholders to carry manuscript state across sessions.
+1. **Placeholder, BibTeX & Overleaf compile-safety scan:** `npx sinura check .` inventories every `[CITE-XX]`, `[DATA-XX]`, `[METHOD-XX]`, `[SPEC-XX]`, `[FIG-XX]`, and `\cite{NEEDED_XX}` with exact `file:line`, cross-checks `.tex` citations against `.bib` files with non-blocking 5y/10y recency & primary-venue quality metrics (`ACA-33`), catches duplicate `\label{}`, multi-line `tabularx` vertical bars, unbraced `\\` + `[PLACEHOLDER]` Overleaf hazards, AI clichés, em-dashes, emojis, `\hline`, static references, and orphan `\ref{}` targets.
+2. **Pre-submission gates & configurable abstract counter:** Use `--final` (`--strict` + `--fail-on-placeholders`) to guarantee zero unresolved placeholders and warnings before defense/submission, and verify IMRaD abstract length against `150–250` words by default (or institutional bounds via `--abstract-min <N> --abstract-max <N>`, `ACA-11`/`ACA-33`) across multiline, multi-paragraph, LaTeX, and bilingual abstracts.
+3. **TTY-aware output, opt-in prose checks & ledger:** `npx sinura check` renders a readable summary in interactive terminals (`--pretty`) while outputting raw JSON in pipes/CI/agents (`--json`); enable `--lang id --venue thesis` (`ACA-25`) or `--prose-lint` (`ACA-34`), and run `npx sinura ledger .` to extract headings, equation labels, and open placeholders across sessions.
+4. **Word (`.docx`) workflow:** `manuscript-guard.cjs` stays strictly plain-text (`.md`/`.tex`/`.txt`/`.qmd`) to avoid binary parser overhead; convert `.docx` deterministically via Pandoc first (`pandoc skripsi.docx -t gfm --wrap=none -o skripsi.md && npx sinura check skripsi.md`).
 
 ## Before vs After
 
-Real sample drafts in [`examples/`](examples/) (`npx sinura check examples/`), paired with nine behavioral evaluation cases in [`tests/eval-prompts.md`](tests/eval-prompts.md).
+Real sample drafts in [`examples/`](examples/) (`npx sinura check examples/`), paired with ten behavioral evaluation cases in [`tests/eval-prompts.md`](tests/eval-prompts.md).
 
 ### 1. Word &amp; Thesis Prose (`sinura` &amp; `sinura-structure`)
 
@@ -130,7 +131,7 @@ Real sample drafts in [`examples/`](examples/) (`npx sinura check examples/`), p
 | **`during` mode** *(default)* | Drafts in Scaffolded Placeholder Mode whenever data or citations are missing, then closes with the Adaptive Delivery Gate (2–3 line Compact Mode for small edits; full 4-Block Gate for full chapters). |
 | **`after` mode** *(read-only audit)* | Runs `manuscript-guard.cjs check` plus manual semantic audit, outputs a structured `ACA-XX` findings table, and waits for confirmation before major edits. |
 | **`defend` mode** *(rebuttal)* | Maps each examiner or reviewer critique into `Critique Point -> Academic Root Cause -> Text Revision Action -> Objective Rebuttal Draft`. |
-| `npx sinura check <path> [--strict]` | Offline scan of `.md`/`.tex`/`.txt`/`.qmd` files for placeholders, AI slop, LaTeX `booktabs`, orphan `\ref{}`, static refs, and abstract word count (`--strict` exits with code 1 on warnings). |
+| `npx sinura check <path> [--strict] [--final]` | Offline scan of `.md`/`.tex`/`.txt`/`.qmd` for placeholders, BibTeX parity + quality metrics, Overleaf hazards, duplicate/orphan `\label`/`\ref`, AI slop, and abstract word counts; renders a readable summary on TTY (`--pretty`) and JSON on pipes (`--json`), plus `--fail-on-placeholders`, `--abstract-min/max`, `--lang`, `--venue`, `--check-unused-bib`, `--ref-year`, `--prose-lint`. |
 | `npx sinura ledger <path>` | Extracts section roadmap, equation labels, and open placeholders for the Manuscript State Ledger. |
 | `npx sinura self-test` | Runs built-in `manuscript-guard.cjs` unit tests offline. |
 | `npx sinura --doctor` | Read-only check of manuscript files and installed skill directories. |

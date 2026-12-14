@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { SKILLS, TARGETS } from "../cli/targets.mjs";
+import { findExistingSkills } from "../cli/tui.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -124,4 +125,105 @@ test("CLI metadata and TUI/pointer source contracts stay intact", () => {
   assert.ok(tuiSrc.includes("SKILLS[key].summary"));
   const idxSrc = fs.readFileSync(path.join(ROOT, "cli", "index.mjs"), "utf8");
   assert.ok(idxSrc.includes("manuscript-guard.cjs check ."));
+});
+
+test("CLI passes new guard check options through to manuscript-guard.cjs cleanly", () => {
+  withTempDir((dir) => {
+    const fp = path.join(dir, "draft.md");
+    const abs120 = Array(120).fill("penelitian").join(" ");
+    fs.writeFileSync(
+      fp,
+      `# Abstrak\n\n${abs120}\n\nKata Kunci: a, b, c\n\n## Bab I\n\nPada bab ini saya merancang sistem.\n`,
+      "utf8"
+    );
+
+    const res = runCli([
+      "check",
+      fp,
+      "--abstract-min",
+      "100",
+      "--abstract-max",
+      "150",
+      "--lang",
+      "id",
+      "--venue",
+      "thesis",
+      "--strict",
+    ]);
+    assert.equal(res.status, 1);
+    const json = JSON.parse(res.stdout);
+    assert.equal(json.abstracts[0].in_range, true);
+    assert.equal(json.mechanical_findings.filter((f) => f.rule === "ACA-25").length, 1);
+    assert.equal(json.mechanical_findings.filter((f) => f.rule === "ACA-33").length, 0);
+  });
+});
+
+test("TUI overwrite guard detects existing preset and custom skill folders and requires explicit confirmation", () => {
+  withTempDir((dir) => {
+    // Fresh directory -> no existing installs
+    assert.deepEqual(
+      findExistingSkills({ dir, skillKeys: ["sinura", "sinura-latex"], target: "agents", customDir: null, isGlobal: false }),
+      []
+    );
+
+    // Preset target existing install detected
+    fs.mkdirSync(path.join(dir, ".agents", "skills", "sinura"), { recursive: true });
+    assert.deepEqual(
+      findExistingSkills({ dir, skillKeys: ["sinura", "sinura-latex"], target: "agents", customDir: null, isGlobal: false }),
+      ["sinura"]
+    );
+
+    // Custom directory existing install detected
+    fs.mkdirSync(path.join(dir, "custom-skills", "sinura-latex"), { recursive: true });
+    assert.deepEqual(
+      findExistingSkills({
+        dir,
+        skillKeys: ["sinura", "sinura-latex"],
+        target: null,
+        customDir: "./custom-skills",
+        isGlobal: false,
+      }),
+      ["sinura-latex"]
+    );
+
+    // Contract: TUI includes confirm screen and index.mjs does not force update: true
+    const tuiSrc = fs.readFileSync(path.join(ROOT, "cli", "tui.mjs"), "utf8");
+    assert.ok(tuiSrc.includes('state.screen === "confirm"'));
+    assert.ok(tuiSrc.includes("Skip existing (keep current files)"));
+    const idxSrc = fs.readFileSync(path.join(ROOT, "cli", "index.mjs"), "utf8");
+    assert.ok(!/onExecuteInstall:[\s\S]*?update:\s*true/.test(idxSrc));
+  });
+});
+
+test("CLI check supports --json and --pretty human-readable output while preserving exit codes", () => {
+  const rJson = runCli(["check", path.join(ROOT, "examples", "thesis-draft-clean.md"), "--json"]);
+  assert.equal(rJson.status, 0);
+  const parsed = JSON.parse(rJson.stdout);
+  assert.equal(parsed.status, "PASS-WITH-PLACEHOLDERS");
+
+  const rPretty = runCli(["check", path.join(ROOT, "examples", "thesis-draft-clean.md"), "--pretty", "--final"]);
+  assert.equal(rPretty.status, 1, "--final must propagate exit code 1 in --pretty mode when placeholders remain");
+  assert.match(rPretty.stdout, /Manuscript Check/);
+  assert.match(rPretty.stdout, /PASS-WITH-PLACEHOLDERS/);
+  assert.match(rPretty.stdout, /Open Placeholders/);
+  assert.doesNotMatch(rPretty.stdout, /^\s*\{/);
+});
+
+test("CLI --doctor recursively detects chapters/*.tex, .qmd, and .docx while ignoring lockfiles and installed skills", () => {
+  withTempDir((dir) => {
+    fs.mkdirSync(path.join(dir, "chapters"), { recursive: true });
+    fs.mkdirSync(path.join(dir, ".github", "skills", "sinura"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "chapters", "bab1.tex"), "\\section{Pendahuluan}\n", "utf8");
+    fs.writeFileSync(path.join(dir, "report.qmd"), "# Report\n", "utf8");
+    fs.writeFileSync(path.join(dir, "skripsi.docx"), "fake", "utf8");
+    fs.writeFileSync(path.join(dir, "~$skripsi.docx"), "lockfile", "utf8");
+    fs.writeFileSync(path.join(dir, ".github", "skills", "sinura", "SKILL.md"), "# skill\n", "utf8");
+
+    const doc = runCli(["--doctor", "--dir", dir]);
+    assert.equal(doc.status, 0);
+    assert.match(doc.stdout, /LaTeX \(1 \.tex\)/);
+    assert.match(doc.stdout, /Quarto \(1 \.qmd\)/);
+    assert.match(doc.stdout, /Word \(1 \.docx; convert via Pandoc before check\)/);
+    assert.doesNotMatch(doc.stdout, /Markdown \(1 \.md\)/);
+  });
 });

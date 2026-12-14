@@ -309,6 +309,12 @@ const readme = readText("README.md");
 if (!readme.includes(`v${version}`)) {
   errors.push(`README.md missing version v${version}`);
 }
+if (
+  !readme.includes(`raw.githubusercontent.com/adnan-rabban/sinura/v${version}/docs/sinura-office-prompt.md`) ||
+  !readme.includes(`raw.githubusercontent.com/adnan-rabban/sinura/v${version}/docs/sinura-lite.md`)
+) {
+  errors.push(`README.md AI Assistant Note raw prompt URLs must pin release tag v${version}`);
+}
 if (expectedNodeMajor && !readme.includes(`Node.js >= ${expectedNodeMajor}`)) {
   errors.push(`README.md Node.js badge does not match package.json engines.node (>= ${expectedNodeMajor})`);
 }

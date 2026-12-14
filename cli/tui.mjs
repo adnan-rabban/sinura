@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { SKILLS, TARGETS, detectTargets, resolvePointerFile } from "./targets.mjs";
@@ -12,6 +13,39 @@ import {
   getSymbols,
 } from "./ui.mjs";
 import { collectDoctorInfo, formatDoctorLines } from "./doctor.mjs";
+
+function expandHomeDir(inputPath) {
+  if (!inputPath) return inputPath;
+  if (inputPath === "~") return os.homedir();
+  if (inputPath.startsWith("~/") || inputPath.startsWith("~\\")) {
+    return path.join(os.homedir(), inputPath.slice(2));
+  }
+  return inputPath;
+}
+
+export function findExistingSkills({ dir, skillKeys, target, customDir, isGlobal }) {
+  const existing = new Set();
+  const skills = Array.isArray(skillKeys) ? skillKeys : [...skillKeys];
+
+  if (customDir) {
+    const root = path.resolve(dir, expandHomeDir(customDir));
+    for (const sk of skills) {
+      if (fs.existsSync(path.join(root, sk))) existing.add(sk);
+    }
+    return [...existing];
+  }
+
+  if (!target || target === "__custom__") return [];
+  const checkKeys = target === "all" ? Object.keys(TARGETS) : [target];
+  for (const tk of checkKeys) {
+    if (!TARGETS[tk]) continue;
+    const root = isGlobal ? TARGETS[tk].globalDir() : path.join(dir, TARGETS[tk].rel);
+    for (const sk of skills) {
+      if (fs.existsSync(path.join(root, sk))) existing.add(sk);
+    }
+  }
+  return [...existing];
+}
 
 function centerBlock(text, cols) {
   const pad = Math.max(0, Math.floor((cols - visualLength(text)) / 2));
@@ -32,7 +66,7 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
     ];
 
     const state = {
-      screen: "skills", // skills | target | custom | pointer | done | doctor
+      screen: "skills", // skills | target | custom | confirm | pointer | done | doctor
       prevScreen: "skills",
       themeMode: initialTheme,
       isGlobal: Boolean(initialGlobal),
@@ -41,6 +75,10 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
       targetCursor: 0,
       detectedTargets: new Set(),
       customInput: "",
+      confirmCursor: 1,
+      confirmOverwrite: false,
+      confirmReturnScreen: "target",
+      existingSkillsList: [],
       pointerCursor: 1,
       chosenTarget: null,
       chosenCustomDir: null,
@@ -83,7 +121,7 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
       const stepIdx =
         state.screen === "skills"
           ? 0
-          : state.screen === "target" || state.screen === "custom" || state.screen === "pointer"
+          : state.screen === "target" || state.screen === "custom" || state.screen === "confirm" || state.screen === "pointer"
           ? 1
           : 2;
 
@@ -111,6 +149,9 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
       }
       if (state.screen === "custom") {
         return [k("enter", "install"), k("esc", "back")].join("  ");
+      }
+      if (state.screen === "confirm") {
+        return [k("↑/↓", "choose"), k("enter", "confirm"), k("bksp", "back")].join("  ");
       }
       if (state.screen === "pointer") {
         return [k("↑/↓", "choose"), k("enter", "confirm"), k("esc", "skip")].join("  ");
@@ -151,18 +192,17 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
         body.push({ text: "", active: false });
 
         const pickedOpt = targetOptions[state.targetCursor];
-        const existingSkills = new Set();
-        if (pickedOpt && pickedOpt.key !== "__custom__") {
-          const checkKeys = pickedOpt.key === "all" ? Object.keys(TARGETS) : [pickedOpt.key];
-          for (const tk of checkKeys) {
-            if (!TARGETS[tk]) continue;
-            const root = state.isGlobal ? TARGETS[tk].globalDir() : path.join(dir, TARGETS[tk].rel);
-            for (const sk of state.selectedSkills) {
-              if (fs.existsSync(path.join(root, sk))) existingSkills.add(sk);
-            }
-          }
-        }
-        const warnExtra = existingSkills.size > 0 ? 2 : 0;
+        const existingSkills =
+          pickedOpt && pickedOpt.key !== "__custom__"
+            ? findExistingSkills({
+                dir,
+                skillKeys: state.selectedSkills,
+                target: pickedOpt.key,
+                customDir: null,
+                isGlobal: state.isGlobal,
+              })
+            : [];
+        const warnExtra = existingSkills.length > 0 ? 2 : 0;
         const maxVisible = Math.max(3, Math.min(targetOptions.length, rows - (isMinimal ? 11 : 18) - warnExtra));
         let start = Math.max(0, state.targetCursor - Math.floor(maxVisible / 2));
         if (start + maxVisible > targetOptions.length) {
@@ -186,10 +226,10 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
         if (end < targetOptions.length) {
           body.push({ text: `  ${palette.dim(`↓ ${targetOptions.length - end} more`)}`, active: false });
         }
-        if (existingSkills.size > 0) {
+        if (existingSkills.length > 0) {
           body.push({ text: "", active: false });
           body.push({
-            text: `${sym.warn} ${palette.amber(`Existing install (${[...existingSkills].join(", ")}) will be cleanly replaced.`)}`,
+            text: `${sym.warn} ${palette.amber(`Existing install (${existingSkills.join(", ")}) detected — confirmation required.`)}`,
             active: false,
           });
         }
@@ -209,6 +249,22 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
           body.push({ text: "", active: false });
           body.push({ text: `${sym.warn} ${palette.amber(state.warnMsg)}`, active: false });
         }
+        body.push({ text: "", active: false });
+        body.push({ text: metaLine, active: false });
+      } else if (state.screen === "confirm") {
+        body.push({ text: `${sym.warn} ${palette.boldFg("Existing skill folder(s) detected")}`, active: false });
+        body.push({
+          text: palette.amber(`Found: ${state.existingSkillsList.join(", ")}`),
+          active: false,
+        });
+        body.push({ text: "", active: false });
+        ["Replace existing skill folder(s)", "Skip existing (keep current files)"].forEach((label, idx) => {
+          const isCur = idx === state.confirmCursor;
+          const mark = isCur ? sym.pointer : " ";
+          const radio = isCur ? sym.radioOn : sym.radioOff;
+          const txt = isCur ? palette.boldFg(label) : palette.muted(label);
+          body.push({ text: `${mark} ${radio} ${txt}`, active: isCur });
+        });
         body.push({ text: "", active: false });
         body.push({ text: metaLine, active: false });
       } else if (state.screen === "pointer") {
@@ -372,11 +428,25 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
         target: state.chosenTarget,
         customDir: state.chosenCustomDir,
         isGlobal: state.isGlobal,
+        update: state.confirmOverwrite,
         appendPointer,
         palette,
       });
       state.screen = "done";
       render();
+    }
+
+    function proceedAfterConfirm() {
+      const pointerFile =
+        !state.isGlobal && state.chosenTarget ? resolvePointerFile(dir, state.chosenTarget) : null;
+      if (pointerFile) {
+        state.pointerFile = pointerFile;
+        state.pointerCursor = 1;
+        state.screen = "pointer";
+        render();
+      } else {
+        executeNow(false);
+      }
     }
 
     function onKeypress(str, key = {}) {
@@ -407,7 +477,23 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
           }
           state.chosenCustomDir = val;
           state.chosenTarget = null;
-          executeNow(false);
+          const existing = findExistingSkills({
+            dir,
+            skillKeys: state.selectedSkills,
+            target: null,
+            customDir: val,
+            isGlobal: state.isGlobal,
+          });
+          if (existing.length > 0) {
+            state.existingSkillsList = existing;
+            state.confirmReturnScreen = "custom";
+            state.confirmCursor = 1;
+            state.screen = "confirm";
+            render();
+          } else {
+            state.confirmOverwrite = false;
+            executeNow(false);
+          }
           return;
         }
         if (str && !key.ctrl && !key.meta && str.length === 1 && str >= " ") {
@@ -509,15 +595,37 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
           }
           state.chosenTarget = picked.key;
           state.chosenCustomDir = null;
-          const pointerFile = !state.isGlobal ? resolvePointerFile(dir, picked.key) : null;
-          if (pointerFile) {
-            state.pointerFile = pointerFile;
-            state.pointerCursor = 1;
-            state.screen = "pointer";
+          const existing = findExistingSkills({
+            dir,
+            skillKeys: state.selectedSkills,
+            target: picked.key,
+            customDir: null,
+            isGlobal: state.isGlobal,
+          });
+          if (existing.length > 0) {
+            state.existingSkillsList = existing;
+            state.confirmReturnScreen = "target";
+            state.confirmCursor = 1;
+            state.screen = "confirm";
             render();
           } else {
-            executeNow(false);
+            state.confirmOverwrite = false;
+            proceedAfterConfirm();
           }
+        }
+        return;
+      }
+
+      if (state.screen === "confirm") {
+        if (key.name === "up" || key.name === "down" || str === "k" || str === "j") {
+          state.confirmCursor = state.confirmCursor === 0 ? 1 : 0;
+          render();
+        } else if (key.name === "backspace") {
+          state.screen = state.confirmReturnScreen;
+          render();
+        } else if (key.name === "return") {
+          state.confirmOverwrite = state.confirmCursor === 0;
+          proceedAfterConfirm();
         }
         return;
       }

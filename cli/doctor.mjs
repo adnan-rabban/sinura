@@ -4,27 +4,73 @@ import { SKILLS, TARGETS } from "./targets.mjs";
 import { createPalette } from "./theme.mjs";
 import { getSymbols, renderInlineHeader, renderNoteBox, renderOutro } from "./ui.mjs";
 
-function detectAcademicWorkspace(dir) {
+const DOCTOR_IGNORE_DIRS = new Set([
+  ".git",
+  "node_modules",
+  ".agents",
+  ".claude",
+  ".cursor",
+  ".devin",
+  ".gemini",
+  ".kiro",
+  ".qoder",
+  ".windsurf",
+  "dist",
+  "build",
+  "out",
+  "__pycache__",
+]);
+
+const DOCTOR_IGNORE_NESTED_DIRS = new Set([
+  ".github/skills",
+  ".github/modernize",
+]);
+
+function detectAcademicWorkspace(dir, { maxDepth = 5, maxEntries = 2000 } = {}) {
   const found = [];
   let texCount = 0;
   let bibCount = 0;
   let mdCount = 0;
+  let qmdCount = 0;
+  let docxCount = 0;
+  let seen = 0;
 
-  try {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isFile()) continue;
-      const ext = path.extname(entry.name).toLowerCase();
-      if (ext === ".tex") texCount += 1;
-      else if (ext === ".bib") bibCount += 1;
-      else if (ext === ".md") mdCount += 1;
+  const walk = (cur, depth) => {
+    if (depth > maxDepth || seen >= maxEntries) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      return;
     }
-  } catch {
-    // ignore unreadable directory
-  }
+    const dirName = path.basename(cur);
+    for (const entry of entries) {
+      if (seen >= maxEntries) break;
+      seen += 1;
+      if (entry.isDirectory()) {
+        if (DOCTOR_IGNORE_DIRS.has(entry.name) || DOCTOR_IGNORE_NESTED_DIRS.has(`${dirName}/${entry.name}`)) {
+          continue;
+        }
+        walk(path.join(cur, entry.name), depth + 1);
+      } else if (entry.isFile()) {
+        if (entry.name.startsWith("~$")) continue;
+        const ext = path.extname(entry.name).toLowerCase();
+        if (ext === ".tex") texCount += 1;
+        else if (ext === ".bib") bibCount += 1;
+        else if (ext === ".md") mdCount += 1;
+        else if (ext === ".qmd") qmdCount += 1;
+        else if (ext === ".docx") docxCount += 1;
+      }
+    }
+  };
+
+  walk(dir, 0);
 
   if (texCount > 0) found.push(`LaTeX (${texCount} .tex)`);
   if (bibCount > 0) found.push(`BibTeX (${bibCount} .bib)`);
   if (mdCount > 0) found.push(`Markdown (${mdCount} .md)`);
+  if (qmdCount > 0) found.push(`Quarto (${qmdCount} .qmd)`);
+  if (docxCount > 0) found.push(`Word (${docxCount} .docx; convert via Pandoc before check)`);
   if (fs.existsSync(path.join(dir, "chapters"))) {
     found.push("chapters/");
   }

@@ -41,7 +41,10 @@ function printHelp(themeMode) {
       `${palette.accent("--help, -h")}           Show this help`,
       "",
       palette.boldFg("Manuscript Guard Subcommands"),
-      `${palette.accent("check <path> [--strict]")}  Scan .md/.tex/.txt/.qmd (exit 1 on warnings with --strict)`,
+      `${palette.accent("check <path> [--strict]")}  Scan .md/.tex/.txt/.qmd (TTY: readable summary; pipe: JSON)`,
+      `                         Options: --final --fail-on-placeholders --json --pretty`,
+      `                                  --abstract-min <N> --abstract-max <N> --lang id|en`,
+      `                                  --venue thesis|journal --check-unused-bib --ref-year <YYYY> --prose-lint`,
       `${palette.accent("ledger <path>")}            Extract headings, equation labels & open placeholders`,
       `${palette.accent("self-test")}                Run built-in manuscript-guard unit tests`,
     ],
@@ -214,11 +217,119 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
   return summaryLines;
 }
 
+function renderPrettyCheckReport(result, palette) {
+  const sym = getSymbols(palette);
+  const statusColor =
+    result.status === "PASS"
+      ? palette.green(result.status)
+      : result.status === "PASS-WITH-PLACEHOLDERS"
+        ? palette.amber(result.status)
+        : palette.boldFg(result.status);
+  const statusIcon =
+    result.status === "PASS" ? sym.ok : result.status === "PASS-WITH-PLACEHOLDERS" ? sym.warn : sym.warn;
+
+  const lines = [
+    `${statusIcon}  Status         ${statusColor}`,
+    `${sym.done}  Files scanned  ${palette.fg(String(result.files_scanned))}`,
+    `${sym.done}  Placeholders   ${palette.fg(String(result.open_placeholders_count))}`,
+    `${sym.done}  Findings       ${palette.fg(String(result.mechanical_findings_count))}`,
+  ];
+
+  if (Array.isArray(result.abstracts) && result.abstracts.length > 0) {
+    lines.push("");
+    lines.push(palette.boldFg("Abstracts"));
+    for (const a of result.abstracts) {
+      const ok = a.in_range !== undefined ? a.in_range : a.in_range_150_250;
+      const range = a.expected_range ? `${a.expected_range.min}-${a.expected_range.max}` : "150-250";
+      const mark = ok ? sym.ok : sym.warn;
+      lines.push(`${mark}  ${a.file}:${a.line}  ${palette.fg(`${a.words} words`)} ${palette.muted(`(expected ${range})`)}`);
+    }
+  }
+
+  if (result.reference_metrics) {
+    const rm = result.reference_metrics;
+    const r5 = rm.recent_5y_pct !== null ? `${rm.recent_5y_pct}%` : "n/a";
+    const r10 = rm.recent_10y_pct !== null ? `${rm.recent_10y_pct}%` : "n/a";
+    const prim = rm.primary_venue_pct !== null ? `${rm.primary_venue_pct}%` : "n/a";
+    lines.push("");
+    lines.push(palette.boldFg("Reference Quality (.bib, informational)"));
+    lines.push(
+      `${sym.done}  Entries: ${palette.fg(String(rm.total_entries))}  ·  5y recency: ${palette.fg(r5)}  ·  10y: ${palette.fg(r10)}  ·  Primary venues: ${palette.fg(prim)}`
+    );
+  }
+
+  if (Array.isArray(result.mechanical_findings) && result.mechanical_findings.length > 0) {
+    lines.push("");
+    lines.push(palette.boldFg("Mechanical Findings"));
+    const limit = 25;
+    for (const f of result.mechanical_findings.slice(0, limit)) {
+      lines.push(`${sym.warn}  ${palette.muted(`${f.file}:${f.line}`)} ${palette.accent(`[${f.rule}]`)} ${f.message}`);
+    }
+    if (result.mechanical_findings.length > limit) {
+      lines.push(palette.muted(`   ... and ${result.mechanical_findings.length - limit} more findings (pass --json for full list).`));
+    }
+  }
+
+  if (Array.isArray(result.open_placeholders) && result.open_placeholders.length > 0) {
+    lines.push("");
+    lines.push(palette.boldFg("Open Placeholders"));
+    const limit = 20;
+    for (const p of result.open_placeholders.slice(0, limit)) {
+      lines.push(`${sym.done}  ${palette.muted(`${p.file}:${p.line}`)} ${palette.fg(p.token)}`);
+    }
+    if (result.open_placeholders.length > limit) {
+      lines.push(palette.muted(`   ... and ${result.open_placeholders.length - limit} more placeholders (pass --json for full list).`));
+    }
+  }
+
+  renderInlineHeader(PKG.name, PKG.version, palette);
+  renderNoteBox("Manuscript Check", lines, palette);
+  renderOutro(palette.muted("Pass --json for raw machine-readable output."), palette);
+}
+
 async function main() {
   const rawArgs = process.argv.slice(2);
 
-  // Direct subcommand pass-through to manuscript-guard.cjs
+  // Direct subcommand pass-through to manuscript-guard.cjs (with TTY-aware pretty check formatting)
   if (rawArgs.length > 0 && GUARD_SUBCOMMANDS.has(rawArgs[0])) {
+    if (rawArgs[0] === "check") {
+      let wantJson = false;
+      let wantPretty = false;
+      const forwardArgs = ["check"];
+      for (const a of rawArgs.slice(1)) {
+        if (a === "--json") wantJson = true;
+        else if (a === "--pretty" || a === "--human") wantPretty = true;
+        else forwardArgs.push(a);
+      }
+
+      const usePretty = wantPretty ? true : wantJson ? false : Boolean(process.stdout.isTTY);
+      if (!usePretty) {
+        const res = spawnSync(process.execPath, [GUARD_PATH, ...forwardArgs], {
+          stdio: "inherit",
+        });
+        process.exit(res.status ?? 1);
+      }
+
+      const res = spawnSync(process.execPath, [GUARD_PATH, ...forwardArgs], {
+        encoding: "utf8",
+      });
+      if (res.stderr) {
+        process.stderr.write(res.stderr);
+      }
+      if (res.stdout && res.stdout.trim().startsWith("{")) {
+        try {
+          const parsed = JSON.parse(res.stdout);
+          const themeMode = await detectTheme("auto");
+          renderPrettyCheckReport(parsed, createPalette(themeMode));
+        } catch {
+          process.stdout.write(res.stdout);
+        }
+      } else if (res.stdout) {
+        process.stdout.write(res.stdout);
+      }
+      process.exit(res.status ?? 1);
+    }
+
     const res = spawnSync(process.execPath, [GUARD_PATH, ...rawArgs], {
       stdio: "inherit",
     });
@@ -253,14 +364,14 @@ async function main() {
       dir: opts.dir,
       initialTheme: themeMode,
       initialGlobal: opts.global,
-      onExecuteInstall: ({ skillKeys, target, customDir, isGlobal, appendPointer, palette }) =>
+      onExecuteInstall: ({ skillKeys, target, customDir, isGlobal, update = false, appendPointer, palette }) =>
         executeAction({
           dir: opts.dir,
           skillKeys,
           target,
           customDir,
           isGlobal,
-          update: true,
+          update,
           uninstall: false,
           appendPointer,
           palette,
