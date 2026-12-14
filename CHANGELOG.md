@@ -2,6 +2,11 @@
 
 All notable changes to `sinura` are documented in this file.
 
+## [1.1.1] - 2026-12-14
+
+### Fixed
+- Quoted `compatibility` and `description` YAML frontmatter scalars with single quotes across `skills/sinura/SKILL.md`, `skills/sinura-structure/SKILL.md`, and `skills/sinura-latex/SKILL.md` so strict YAML 1.2 parsers (`npx skills add`, Claude Code, Codex) no longer reject unquoted `: ` sequences as nested mappings while preserving LaTeX macros literally.
+- Added strict YAML frontmatter scalar validation (`validateYamlScalar`) in `tests/validate-skills.mjs` to catch unquoted `: `, inline `#`, unbalanced quotes, and invalid double-quoted escapes in CI.
 ## [1.1.0] - 2026-12-14
 
 ### Added

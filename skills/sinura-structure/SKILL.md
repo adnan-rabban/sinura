@@ -4,12 +4,12 @@ license: MIT
 compatibility: 'Companion to sinura core (ACA-01 to ACA-36); works with any Markdown, Word, Google Docs, or LaTeX workflow.'
 metadata:
   author: Adnan Rabbani
-  version: "1.1.0"
+  version: "1.1.1"
 description: 'Multi-venue manuscript architecture companion for sinura covering 3 distinct tracks: Indonesian Thesis/Skripsi/Tesis/Disertasi (6-chapter default for engineering/CS, 5-chapter default for other disciplines, Seminar Proposal, R&D ADDIE/4D/DSR, Variable Operationalization Matrix, abstrak), International Q1 Journal Papers (IMRaD, PRISMA 2020 SLR, Thesis-to-Journal compression, Highlights, Cover Letter, Back-Matter Declarations), and Defense/Sidang & Complex Peer-Review Rebuttals (revisi dosen pembimbing, conflicting reviewers). Use when outlining or drafting chapters, abstracts, SLRs, or journal submissions. Load with the sinura core.'
 ---
 # sinura-structure
 
-> Part of **sinura** (`v1.1.0`). Structural & Venue Mapping Companion for `sinura`.
+> Part of **sinura** (`v1.1.1`). Structural & Venue Mapping Companion for `sinura`.
 
 ## How to use this skill
 

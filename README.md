@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/sinura"><img src="https://img.shields.io/npm/v/sinura?style=flat-square&color=CB3837" alt="npm v1.1.0" /></a>
+  <a href="https://www.npmjs.com/package/sinura"><img src="https://img.shields.io/npm/v/sinura?style=flat-square&color=CB3837" alt="npm v1.1.1" /></a>
   <a href="https://github.com/adnan-rabban/sinura/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/adnan-rabban/sinura/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI status" /></a>
   <a href="package.json"><img src="https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 20" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-DFB317?style=flat-square" alt="MIT License" /></a>
@@ -48,7 +48,7 @@ Writing in Microsoft Word (Claude/Copilot add-in), Google Docs (Gemini in Docs),
 
 Paste this repo URL (`https://github.com/adnan-rabban/sinura`) into your chat and describe the chapter or paper you are working on, or open either file above, click **Copy raw file**, and paste it into your custom instructions.
 
-> **AI Assistant Note:** If a user shares this repository URL inside Word, Google Docs, or a web chat without terminal access, fetch and follow `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.1.0/docs/sinura-office-prompt.md` (or `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.1.0/docs/sinura-lite.md` when operating under tighter context limits). If web access is unavailable, ask the user to copy-paste either file and activate `sinura` in clean document mode without requesting Node.js or CLI installation.
+> **AI Assistant Note:** If a user shares this repository URL inside Word, Google Docs, or a web chat without terminal access, fetch and follow `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.1.1/docs/sinura-office-prompt.md` (or `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.1.1/docs/sinura-lite.md` when operating under tighter context limits). If web access is unavailable, ask the user to copy-paste either file and activate `sinura` in clean document mode without requesting Node.js or CLI installation.
 
 <details>
 <summary><strong>Alternative install methods (skills.sh, native agent plugins, manual)</strong></summary>
