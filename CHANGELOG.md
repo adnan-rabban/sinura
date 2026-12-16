@@ -2,6 +2,28 @@
 
 All notable changes to `sinura` are documented in this file.
 
+## [1.3.0] - 2026-12-16
+
+### Added
+- **Hardened `verify-bib.cjs` field-test upgrades:**
+  - Added automatic canonical arXiv DataCite DOI derivation (`10.48550/arXiv.<id>`) from `eprint` (`archivePrefix`/`eprinttype = arXiv` or `primaryClass`) and `arxiv.org/(abs|pdf)/...` URLs for entries lacking an explicit `doi`, resolving directly against DataCite (`doi_source: "derived_arxiv_eprint"`) while ignoring non-arXiv repositories (`HAL`, `PubMed`, etc.).
+- **Hardened `manuscript-guard.cjs` & `cli/index.mjs` field-test upgrades:**
+  - Added `--lang id` EYD V / KBBI high-frequency watchlist detection mapped to `ACA-30` (`analisa`, `menganalisa`, `resiko`, `praktek`, `sistim`, `merubah`, `kwalitas`, `metoda`, `hipotesa`, `disetiap`, `kedalam`, `diantaranya`) with exact KBBI replacements while skipping quotes, inline code, LaTeX ref/code macros, and reference sections.
+  - Added `severity` (`"error"` vs `"warning"`) classification with `errors_count` / `warnings_count` summaries and opt-in `--ignore-rule <ACA-XX,...>` (`ACA-11` template overrides; strictly blocks suppressing Tier 1 `ACA-01`–`ACA-10`).
+  - Extended LaTeX abstract extraction to support `\begin{abstrak}...\end{abstrak}` and balanced-brace macro abstracts (`\abstract{...}`, `\AtlasAbstract{...}`) while ignoring preamble macro definitions (`\newcommand`, `\renewcommand`, `\def`), plus bare `ABSTRAK`/`Abstract` headings in plain text/Markdown extracts (guarding against ToC and bilingual heading bleed).
+  - Added Pandoc/Quarto `[@key]` citation verification (exempting crossrefs, emails, Markdown links/images, and quotes) and `[@NEEDED_XX]` placeholder tracking, plus parent-project `.bib` lookup for single-chapter files.
+  - Added `ACA-36` detection (`severity: "error"`) for non-standard placeholders (`TBD`, `TODO`, `[XX]`, `(citation needed)`, `[DATA: ...]`, `[data-01]`, `[CITE 02]`, `[DATA]`) while exempting standard placeholders, links, quotes, inline code, LaTeX macro arguments, and References.
+
+### Fixed
+- **Unverified citations with missing bibliography (`manuscript-guard.cjs`):** Flagged `\cite{key}` and Pandoc `[@key]` entries as `ACA-33` (`severity: "error"`) when no `.bib` file or `\bibitem` exists in scan scope (including parent project lookup for single-chapter scans).
+- **Sentence-start Indonesian cosmic openers (`manuscript-guard.cjs`):** Added anchored `ACA-23` detection for `"Di zaman sekarang/modern"`, `"Di era digital/globalisasi"`, and `"Seiring (dengan) berkembangnya/perkembangan zaman/teknologi"` at sentence starts without false-flagging mid-sentence domain phrases or abbreviation periods (`dkk.`).
+- **Cross-decade false `SUGGESTED_MATCH` guard (`verify-bib.cjs`):** Hardened `--lookup-missing-doi` (both OpenAlex and Crossref paths) to enforce year compatibility (`|localYear - remoteYear| <= 2`) alongside author matching, raising the title similarity bar to `>= 0.90` when year or author metadata is absent.
+- **Zenodo Concept / Software DOI year drift (`verify-bib.cjs`):** Preserved DataCite `resourceTypeGeneral` and `relatedIdentifiers` (`HasVersion`) metadata so valid older citations of dynamic Zenodo Concept/Software DOIs return `VERIFIED` with an explanatory note (when `localYear < remoteYear`, `title_similarity >= 0.85`, and authors match) while keeping strict `METADATA_MISMATCH` checks on future years and pinned versioned DOIs.
+- **LaTeX `ACA-26` false positives (`manuscript-guard.cjs`):** Exempted standalone table empty-cell `---` markers (`& --- \\`, `& --- &`, `\multicolumn{...}{...}{---}`) and balanced-brace header/footer macros (`\rhead`, `\lhead`, `\chead`, `\rfoot`, `\lfoot`, `\cfoot`, `\fancyhead`, `\fancyfoot`) while preserving detection of body prose em-dashes.
+- **BibTeX `reference_metrics` scoping (`manuscript-guard.cjs`):** Scoped 5y/10y recency and primary-venue percentages to cited entries (`metrics_scope: "cited_entries"`) when scanning `.tex` files against large master `.bib` libraries (exposing `cited_entries` and `total_bib_entries`, with clean fallback to `all_bib_entries` under `\nocite{*}`).
+- **Indonesian `ACA-23` cliché coverage (`manuscript-guard.cjs`):** Expanded `ACA_23_COSMIC` to catch `"tidak/tak bisa/dapat dipungkiri/dimungkiri"` (including KBBI standard *dimungkiri*) and `"seiring berjalannya waktu"`.
+- **Cross-platform plugin manifests & logo sync:** Updated logo asset to `assets/logo.png` and aligned all 12 plugin/marketplace manifests (`plugin.json`, `.antigravity-plugin`, `.agents`, `.codex-plugin`, `.cursor-plugin`, `.cline-plugin`, `.kimi-plugin`, `.qoder-plugin`, `.claude-plugin`, `.omp-plugin`, `gemini-extension.json`) with vendor schemas, enforced by `tests/validate-skills.mjs`.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added
