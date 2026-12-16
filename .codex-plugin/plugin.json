@@ -1,13 +1,44 @@
 {
   "name": "sinura",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Academic integrity, thesis/journal structure, and Overleaf LaTeX skills with offline manuscript-guard.",
-  "author": "Adnan Rabbani",
-  "license": "MIT",
+  "author": {
+    "name": "Adnan Rabbani",
+    "url": "https://github.com/adnan-rabban/sinura"
+  },
+  "homepage": "https://github.com/adnan-rabban/sinura",
   "repository": "https://github.com/adnan-rabban/sinura",
-  "skills": [
-    "./skills/sinura",
-    "./skills/sinura-structure",
-    "./skills/sinura-latex"
-  ]
+  "license": "MIT",
+  "keywords": [
+    "academic-writing",
+    "research",
+    "thesis",
+    "skripsi",
+    "latex",
+    "overleaf",
+    "imrad",
+    "citation",
+    "anti-hallucination"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Sinura",
+    "shortDescription": "Academic writing, thesis/IMRaD structure & Overleaf LaTeX skills",
+    "longDescription": "Modular academic integrity skills (sinura, sinura-structure, sinura-latex) with 36 anti-slop rules, zero-fabrication placeholder locks, offline manuscript-guard.cjs, and opt-in BibTeX registry verification.",
+    "developerName": "Adnan Rabbani",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Read"
+    ],
+    "websiteURL": "https://github.com/adnan-rabban/sinura",
+    "defaultPrompt": [
+      "Audit this thesis chapter using sinura in after mode",
+      "Draft a Q1 journal IMRaD abstract and introduction with sinura",
+      "Prepare a structured defense rebuttal for these reviewer comments using sinura"
+    ],
+    "brandColor": "#7B2D4E",
+    "composerIcon": "./assets/logo.png",
+    "logo": "./assets/logo.png"
+  }
 }

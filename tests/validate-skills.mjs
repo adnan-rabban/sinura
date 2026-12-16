@@ -288,16 +288,72 @@ for (const m of MANIFESTS) {
     });
   }
 
-  if (m === ".antigravity-plugin/plugin.json") {
+  if (m === ".antigravity-plugin/plugin.json" || m === "plugin.json") {
+    const allowedAgyKeys = new Set([
+      "$schema", "name", "displayName", "display_name", "description", "version",
+      "disabled", "logo", "suggestedPrompts", "suggested_prompts", "skills",
+      "author", "homepage", "repository", "license", "keywords", "extensions",
+    ]);
+    for (const k of Object.keys(data)) {
+      if (!allowedAgyKeys.has(k)) {
+        errors.push(`${m} contains unrecognized Antigravity schema key "${k}"`);
+      }
+    }
     if (typeof data.repository !== "string") {
-      errors.push(".antigravity-plugin/plugin.json repository must be a plain string URL");
+      errors.push(`${m} repository must be a plain string URL`);
     }
     if (!Array.isArray(data.suggestedPrompts) || data.suggestedPrompts.length < 1 || data.suggestedPrompts.length > 3) {
-      errors.push(".antigravity-plugin/plugin.json suggestedPrompts must contain 1..3 items");
+      errors.push(`${m} suggestedPrompts must contain 1..3 items`);
     }
-    if (data.logo && !fs.existsSync(path.join(ROOT, data.logo))) {
-      errors.push(`.antigravity-plugin/plugin.json logo not found on disk: ${data.logo}`);
+    if (!data.logo || !fs.existsSync(path.join(ROOT, data.logo))) {
+      errors.push(`${m} logo missing or not found on disk: ${data.logo || "(empty)"}`);
     }
+    if (data.skills !== undefined) {
+      errors.push(`${m} must omit "skills" when using the default skills/ directory`);
+    }
+  }
+
+  if (m === ".agents/plugins/marketplace.json") {
+    if (!data.interface?.displayName) {
+      errors.push(`${m} must declare interface.displayName for Codex marketplace discovery`);
+    }
+    if (!Array.isArray(data.plugins) || data.plugins.length === 0) {
+      errors.push(`${m} must contain at least one plugin entry`);
+    } else if (typeof data.plugins[0].source !== "object" || data.plugins[0].source?.source !== "local" || !data.plugins[0].source?.path) {
+      errors.push(`${m} plugins[0].source must be a local source object { "source": "local", "path": "./" }`);
+    }
+  }
+
+  if ([
+    ".claude-plugin/plugin.json",
+    ".codex-plugin/plugin.json",
+    ".cursor-plugin/plugin.json",
+    ".cline-plugin/plugin.json",
+    ".kimi-plugin/plugin.json",
+    ".qoder-plugin/plugin.json",
+  ].includes(m)) {
+    if (typeof data.author !== "object" || !data.author?.name) {
+      errors.push(`${m} author must be an object with a non-empty "name" field`);
+    }
+    if (typeof data.skills !== "string" || !/^\.\/skills\/?$/.test(data.skills)) {
+      errors.push(`${m} skills must be a directory path string ("./skills/")`);
+    }
+    for (const assetPath of [data.logo, data.interface?.logo, data.interface?.composerIcon].filter(Boolean)) {
+      const cleanRel = String(assetPath).replace(/^\.\//, "");
+      if (!fs.existsSync(path.join(ROOT, cleanRel))) {
+        errors.push(`${m} asset path not found on disk: ${assetPath}`);
+      }
+    }
+  }
+
+  if (m === ".claude-plugin/marketplace.json") {
+    if (!Array.isArray(data.plugins) || data.plugins[0]?.strict !== true) {
+      errors.push(`${m} plugins[0].strict must be true when .claude-plugin/plugin.json is present`);
+    }
+  }
+
+  if (m === "gemini-extension.json" && data.skills !== undefined) {
+    errors.push(`gemini-extension.json must not declare invalid "skills" key (skills/ is auto-discovered)`);
   }
 }
 

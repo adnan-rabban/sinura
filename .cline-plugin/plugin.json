@@ -1,13 +1,12 @@
 {
   "name": "sinura",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Academic integrity, thesis/journal structure, and Overleaf LaTeX skills with offline manuscript-guard.",
-  "author": "Adnan Rabbani",
-  "license": "MIT",
+  "author": {
+    "name": "Adnan Rabbani",
+    "url": "https://github.com/adnan-rabban/sinura"
+  },
   "repository": "https://github.com/adnan-rabban/sinura",
-  "skills": [
-    "./skills/sinura",
-    "./skills/sinura-structure",
-    "./skills/sinura-latex"
-  ]
+  "license": "MIT",
+  "skills": "./skills/"
 }

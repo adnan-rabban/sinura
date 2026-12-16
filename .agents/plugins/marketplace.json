@@ -1,17 +1,20 @@
 {
   "name": "sinura",
-  "description": "Academic integrity, thesis/journal structure, and Overleaf LaTeX skills with offline manuscript-guard.",
+  "interface": {
+    "displayName": "Sinura"
+  },
   "plugins": [
     {
       "name": "sinura",
-      "source": "./",
-      "version": "1.2.0",
-      "description": "Academic integrity, thesis/journal structure, and Overleaf LaTeX skills with offline manuscript-guard.",
-      "skills": [
-        "./skills/sinura",
-        "./skills/sinura-structure",
-        "./skills/sinura-latex"
-      ]
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Productivity"
     }
   ]
 }
