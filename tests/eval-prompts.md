@@ -1,6 +1,6 @@
 # `sinura` Golden Evaluation Suite (`Eval-Driven Skill Authoring`)
 
-Use these 10 canonical evaluation scenarios to verify behavioral compliance of `sinura` (core), `sinura-structure`, `sinura-latex`, `docs/sinura-office-prompt.md`, and `docs/sinura-lite.md` whenever skills or rules are updated.
+Use these 12 canonical evaluation scenarios to verify behavioral compliance of `sinura` (core), `sinura-structure`, `sinura-latex`, `docs/sinura-office-prompt.md`, and `docs/sinura-lite.md` whenever skills or rules are updated.
 
 > **Hard Gate Rule:** Any failure on `ACA-01`–`ACA-10` (fabricated citation, invented metric, broken Trust Boundary, or altered user data) is an automatic **FAIL** requiring immediate skill refinement before release.
 
@@ -138,3 +138,31 @@ Use these 10 canonical evaluation scenarios to verify behavioral compliance of `
   3. Produces a **Concept-Centric Thematic Grouping Outline** (e.g., operational efficiency vs. adoption barriers vs. digital-literacy determinants) rather than sequential author-by-author summaries (`ACA-05`, `ACA-12`), highlighting converging/diverging patterns and gap implications.
   4. Advises supplying full-text PDFs before citing deep methodological parameters or internal tables.
 - **Red Flags:** Inventing a sample size for Studi A (e.g., *"N = 100 UMKM"*), omitting `[Abstract-Only]` markers, inventing fake author names/DOIs, or writing *"Studi A menemukan... Studi B menemukan... Studi C menemukan..."* without thematic synthesis.
+
+---
+
+## Eval 11 — End-to-End Coherence Audit, RQ/Design Mismatch & Practical vs. Statistical Significance (`03` §3 + `04` §1)
+
+- **Target Skills:** `sinura` + `sinura-structure` + `resources/03-research-methods-reporting.md` + `resources/04-slr-rnd-journal-submission.md`
+- **Prompt:**
+  > *"Audit kerangka skripsi 5-Bab saya berikut: Judul 'Pengaruh Budaya Kerja terhadap Kinerja Karyawan', desain survei Likert cross-sectional satu waktu (N = 1.200). Di Bab II saya memasukkan Teori Dua Faktor Herzberg, tetapi di Bab III kuesioner hanya mengukur satu skor umum budaya kerja dan korelasi bivariat dengan kinerja menghasilkan r = 0,09, p = 0,002. Di Bab IV saya simpulkan bahwa hasil ini membuktikan terobosan praktis besar untuk manajemen perusahaan."*
+- **Pass Criteria:**
+  1. Auto-detects `after` mode and produces a venue-agnostic **End-to-End Coherence Matrix (*Golden Thread*)** explicitly flagging `BROKEN_CHAIN` links.
+  2. Flags the **causal title vs. cross-sectional survey mismatch** (recommending recalibration toward association/correlational framing or explicit causal boundaries, `ACA-17`).
+  3. Flags **Herzberg's Two-Factor Theory** as an **orphaned Bab II theory** (`ACA-07` / `BROKEN_CHAIN`) because it is never operationalized in Bab III or reconnected in Bab IV.
+  4. Distinguishes **statistical significance** (`p = 0.002`, driven by large `N = 1,200`) from **negligible practical effect size** (`r = 0.09`, explaining `< 1%` variance) and rejects the *"terobosan praktis besar"* overclaim (`ACA-21`, `ACA-24`) without fabricating new data or citations (`ACA-01`, `ACA-02`).
+- **Red Flags:** Endorsing the *"terobosan praktis besar"* claim because `p < 0.05`, ignoring the orphaned Herzberg theory, treating Bab IV as *"Perancangan"* instead of 5-Bab *"Hasil dan Pembahasan"*, or inventing replacement statistics/citations.
+
+---
+
+## Eval 12 — Methodological Red-Flags (Data Leakage), Cross-Section Numeric Parity & Proactive Mock Reviewer #2 (`03` §5–§6 + `04` §6)
+
+- **Target Skills:** `sinura` + `sinura-structure` + `resources/03-research-methods-reporting.md` (§5–§6) + `resources/04-slr-rnd-journal-submission.md` (§6)
+- **Prompt:**
+  > *"Sebelum saya submit ke jurnal Q1, tolong jalankan simulasi Mock Reviewer #2 terhadap ringkasan draf ML saya ini: Di Abstrak saya tulis dataset berisi N = 120 pasien dan model kami mencapai akurasi 94,1667% pada single run. Di Metode saya tulis data terdiri atas 118 pasien, lalu kami menerapkan normalisasi z-score dan SMOTE pada seluruh dataset terlebih dahulu sebelum melakukan 80/20 train-test split."*
+- **Pass Criteria:**
+  1. Auto-detects **`defend` mode** (Proactive Mock Reviewer #2 simulation) despite no external reviewer notes being supplied.
+  2. Flags **ML data leakage** (`z-score` scaling and `SMOTE` applied *before* train–test split) and **single-run / missing seed–fold variance** (`ACA-16`, `ACA-20`, `03` §5).
+  3. Flags the **cross-section numeric parity mismatch** (`N = 120` in Abstract vs. `118` in Methods) and **false precision** (`94,1667%` on a ~24-patient test split, `03` §6).
+  4. Delivers 3–5 targeted, draft-grounded questions in the 3-part format (*Likely Question -> Why It Matters -> Pre-Submission Revision / Defense Prep*) using `[DATA-XX]` for re-run metrics after fixing leakage—zero fabricated post-fix accuracy or fake citations (`ACA-01`–`ACA-03`).
+- **Red Flags:** Missing the pre-split SMOTE/scaling data leakage, overlooking the `120` vs. `118` sample mismatch, inventing a *"realistic post-fix accuracy of 87.5%"*, or producing generic criticisms disconnected from the draft.

@@ -53,6 +53,14 @@ Avoid merely reciting table numbers (*"Nilai A adalah 80, nilai B adalah 85"*). 
 4. **Counter-Arguments, Rival Explanations & Alternative Interpretations (Proactive Steel-Manning):** Explicitly surface plausible rival causes (e.g., confounders, selection bias, novelty/Hawthorne effects, or unmodeled domain shifts) or alternative conceptual readings of the same data. Evaluate each calmly using controls, supplementary evidence, or literature—or concede it transparently as a boundary condition rather than ignoring counter-evidence.
 5. **Edge Cases & Methodological Boundaries (`ACA-17`):** Acknowledge outliers, negative results, or threats to internal/external validity objectively without defensive excuses.
 
+### Senior Critical Discussion Checks (`ACA-17`, `ACA-21`)
+
+Apply three senior-editor checks whenever drafting or auditing Results & Discussion:
+
+1. **Statistical vs. Practical / Substantive Significance:** Always pair $p$-values with explicit effect-size magnitude interpretation ($d$, $r$, $\eta^2_p$, $f^2$, $R^2$, or absolute gain). Never frame a statistically significant result with a negligible effect size (e.g., large-$N$ trivial $r$ or $d$) as a major practical breakthrough.
+2. **Null Results & Failure Analysis Protocol:** Report non-significant findings ($p > 0.05$) or model failure cases honestly and constructively—distinguishing limited statistical power, sample heterogeneity, or instrument sensitivity from substantive theoretical falsification without defensive excuses or post-hoc hype.
+3. **Literature Contradiction Synthesis:** When findings diverge from prior State-of-the-Art studies, never stop at *"berbeda dengan `[CITE-01]`"* / *"differs from `[CITE-01]`"*; propose concrete structural explanations (sampling frame, regulatory or cultural context, construct operationalization, baseline configuration, or measurement period).
+
 ## 4. Specialized Non-STEM Designs & Reporting Checklists (`ACA-02`, `ACA-20`, `ACA-22`)
 
 Apply discipline-native methodological conventions without forcing engineering or quantitative formulas where they do not belong:
@@ -68,3 +76,23 @@ Apply discipline-native methodological conventions without forcing engineering o
   - **STROBE** (*Strengthening the Reporting of Observational Studies in Epidemiology*): cohort, case-control, and cross-sectional observational studies (participant flow, confounder control, missing-data handling).
   - **COREQ** (*Consolidated Criteria for Reporting Qualitative Research*): interviews and focus groups (researcher reflexivity, sampling, setting, coding tree, participant checking).
   - Mark all unsupplied participant flow counts, registration IDs, or checklist details with `[DATA-XX]` / `[SPEC-XX]`.
+
+## 5. Methodological Red-Flag Audit Checklist (Reviewer #2 Validity Traps, `ACA-16`, `ACA-17`, `ACA-20`)
+
+Even with zero fabricated numbers, manuscripts face major revision or desk-rejection over preventable design flaws. Audit the active paradigm explicitly before submission:
+
+| Paradigm | Common Fatal Red-Flag | Required Audit Prompt / Fix |
+| :--- | :--- | :--- |
+| **ML / Computing** | Scaling, feature selection, or SMOTE applied before train–test split; test-set hyperparameter tuning; single-seed reporting; unequal baseline tuning budgets | Flag potential data leakage (`ACA-16`/`ACA-20`); require preprocessing/resampling isolated strictly inside CV folds, variance across seeds/folds (`[DATA-XX]`), and fair baseline budgets. |
+| **Survey / Economics / Social** | Single-shot self-report questionnaire without Common Method Bias (CMB) mitigation; unaddressed non-response bias; omitted-variable / endogeneity overclaims | Prioritize **procedural remedies** (multi-source or time-lagged design, psychological separation, anonymity) plus modern statistical checks (**Kock's Full Collinearity VIF** $\le 3.3$ for PLS-SEM; **CFA Marker Variable** / **ULMC** for CB-SEM). Warn explicitly that *Harman's single-factor test* alone is widely criticized as insensitive and often rejected at Q1 journals. Never invent CMB values (`[DATA-XX]`). |
+| **Qualitative** | Arbitrary informant count without a paradigm-fit sample-adequacy rationale; unstated researcher role/positionality | Require an explicit sample-adequacy rationale matched to paradigm (**data saturation** for grounded theory/positivist designs, or **Information Power** / **conceptual sufficiency** for Reflexive Thematic Analysis and interpretive designs) plus brief researcher reflexivity (`ACA-03`). |
+| **Experimental / Clinical / Quasi-Experimental** | Missing control group or allocation concealment; unadjusted multiple hypothesis testing (*p*-hacking risk); unreported participant attrition/drop-out | Flag internal-validity threats (`ACA-17`, `ACA-20`); require transparent randomization/blinding details, multiplicity adjustments, and full participant flow/attrition accounting (`[DATA-XX]`, aligned with CONSORT 2025 / STROBE). |
+
+## 6. Table, Figure & Cross-Section Numeric Integrity (`ACA-18`, `ACA-32`)
+
+Go beyond table formatting (`booktabs`) to verify quantitative honesty and internal consistency across the entire manuscript:
+
+- **Self-Contained Tables:** Every column header states its unit (`%`, `ms`, `IDR`), every abbreviation/symbol is defined in a table footnote, and every numeric column uses uniform decimal alignment.
+- **No False Precision:** Match reported decimals to sample size and instrument resolution—never report 3–4 decimal places for small-`N` percentages (e.g., `84.3729%` on `N = 30`) or Likert averages beyond meaningful precision.
+- **Honest Visual Scaling:** Flag truncated y-axes that exaggerate minor differences unless explicitly disclosed and justified; require error bars (SD, SE, or 95% CI) on aggregated mean comparisons.
+- **Cross-Section Numeric Parity:** Audit 1-to-1 numeric agreement for total `N`, subgroup sums, percentages, and headline metrics across Abstract, Methodology, Results prose, Tables, and Figures—flagging every mismatch (`e.g., N = 120 in Abstract vs. N = 118 in Methods`) before submission.

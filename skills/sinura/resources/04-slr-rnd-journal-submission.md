@@ -14,7 +14,16 @@ Never justify a study solely with a weak location excuse (*"belum pernah ditelit
 
 - **Hidden Assumptions Interrogation (`SYNTHESIS 4–5`):** Beyond surface limitations, explicitly expose unstated premises embedded in prior State-of-the-Art studies or the research question itself (e.g., linearity assumptions, population homogeneity, metric-as-construct validity, or static deployment conditions). Documenting which premise fails under target constraints sharpens the gap argument and preempts peer-review challenges.
 
-### Research Alignment & Variable Operationalization Matrix (Bab III Skripsi / Tesis)
+### Pre-Writing RQ & Research Design Stress-Test (4 Gates, Paradigm-Aware)
+
+Before entering `during` mode on a new topic or title, stress-test the research framing across 4 gates without inventing data (`ACA-02`, `ACA-22`):
+
+1. **Analytical Tension Gate (Paradigm-Aware):** Ensure the RQ goes beyond trivial surface description answerable with a single count or unanalyzed list. Respect discipline-valid exploratory, interpretive, or doctrinal RQs (e.g., phenomenology, ethnography, exploratory case studies, normative legal analysis, or descriptive epidemiology, `ACA-22`) while tightening quantitative/engineering RQs toward explicit mechanisms, comparisons, trade-offs, or boundary conditions.
+2. **Causal–Design Alignment Gate:** If a title or RQ claims causal impact (*"Pengaruh / Effect of X on Y"*), verify whether the design supports causal inference (experiment, quasi-experiment, longitudinal/panel controls); if using a one-shot cross-sectional survey or observational split, recommend recalibrating the claim to association or prediction (or documenting causal limits upfront).
+3. **Observability Gate:** Verify that every construct in the RQ can be credibly measured, observed, or documented within the stated population, timeframe, and accessible data sources.
+4. **Gap Defensibility Gate:** Test whether the claimed gap still holds against international/English equivalents of the search keywords rather than relying on *"never studied at Location X"*.
+
+### Research Alignment & Variable Operationalization Matrix (Planning — `during` Mode)
 
 Maintain strict end-to-end alignment across `Rumusan Masalah -> Tujuan -> Variabel/Fokus -> Indikator/Instrumen -> Teknik Analisis -> Kesimpulan` (`ACA-08`). When designing survey/quantitative or mixed-methods instruments, supply a structured operationalization table:
 
@@ -23,6 +32,16 @@ Maintain strict end-to-end alignment across `Rumusan Masalah -> Tujuan -> Variab
 | `[SPEC-01: nama variabel]` | Definisi terukur dalam konteks penelitian | `[SPEC-02]` | `[SPEC-03: indikator item]` | Likert 1–5 / Rasio / Nominal | `[CITE-01: sumber teori]` |
 
 For qualitative studies, adapt columns to: `Fokus Penelitian | Aspek Kajian | Teknik Pengumpulan (Wawancara/Observasi/Dokumen) | Kategori Informan | Kisi-Kisi Pertanyaan`. Never invent questionnaire item counts or validity scores (`[DATA-XX]`).
+
+### End-to-End Coherence Audit (*Golden Thread Matrix* — Multi-Chapter `after` Mode)
+
+When auditing multi-chapter theses (5-Bab, 6-Bab, Non-Skripsi) or full IMRaD drafts in `after` mode, verify unbroken logical continuity from RQ to Conclusion (`ACA-07`, `ACA-08`, `ACA-21`):
+
+| RQ | Theory / Literature (Bab II / Related Work) | Variable & Method (Bab III) | Evidence / Artifact (Bab IV–V / Results) | Discussion (Bab IV–V) | Conclusion (Bab V–VI) | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `RQ1` | `[Theory / Construct A]` | `[Var X -> Instrument -> Test]` | `[Table/Figure / DATA-XX]` | `[Reconnected?]` | `[1-to-1 Answer?]` | `ALIGNED` / `BROKEN_CHAIN` |
+
+Flag every `BROKEN_CHAIN` explicitly: (a) **orphaned theory** introduced in Literature Review but never operationalized or discussed (`ACA-07`), (b) **untested variable** defined in Methods without matching Results evidence, (c) **RQ–method mismatch** (e.g., causal/process RQ paired only with bivariate correlation), and (d) **unsupported conclusion** introducing claims not backed by Results (`ACA-08`).
 
 ## 2. R&D / Product Development & Design Science Research (`ADDIE`, `4D`, `Borg & Gall`, `DSR`)
 
@@ -70,3 +89,11 @@ For multi-reviewer Q1 revisions beyond standard single critiques:
 - **Conflicting Reviewers (R1 vs. R2):** Acknowledge both viewpoints neutrally without pitting reviewers against each other, justify the chosen resolution with evidence or venue scope, and explain how the revision balances clarity and rigor.
 - **Out-of-Scope / Infeasible Experiment Requests:** Thank the reviewer, provide an objective methodological, ethical, or resource boundary explanation (`ACA-17`) without defensive tone, document the point transparently in *Discussion / Limitations & Future Work*, and never fabricate requested numbers (`ACA-02`).
 - **Response-to-Reviewers Traceability:** Pair every rebuttal with exact manuscript diff coordinates (`Section X.Y, Page P, Lines L1–L2`, highlighted color in the marked-up copy) so editors can verify revisions in seconds.
+
+### Proactive Mock Reviewer #2 / Pre-Defense Simulator (Opt-In `defend` Mode)
+
+When an author requests adversarial pre-submission review or thesis-defense simulation *before* external comments arrive, generate **3–5 highest-risk, draft-grounded critiques** (never generic boilerplate and never harsh/dismissive) while strictly obeying `ACA-01`–`ACA-03` zero fabrication:
+
+1. **Likely Examiner / Reviewer #2 Question:** Direct, tough, neutral question anchored to a specific section, claim, table, or methodological choice in the supplied draft (cross-check `resources/03-research-methods-reporting.md` §5–§6 and §1 *Golden Thread*).
+2. **Why It Matters:** Exact validity, logical coherence, numeric parity, or scope vulnerability being tested.
+3. **Pre-Submission Revision or Defense Prep:** Concrete manuscript edit (or `[DATA-XX]`/`[CITE-XX]` needed from the author before claiming closure) plus concise, non-defensive oral defense framing.
