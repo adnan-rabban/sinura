@@ -51,24 +51,34 @@ const EYD_V_REPLACEMENTS = Object.freeze({
 });
 
 const PATTERNS = Object.freeze({
+  PLACEHOLDER_BRACKET: /\[(CITE|DATA|METHOD|SPEC|FIG)-\d+(?::[^\]]*)?\]/g,
   PLACEHOLDER: /\[(CITE|DATA|METHOD|SPEC|FIG)-\d+(?::[^\]]*)?\]|\\cite\{NEEDED_[^}]+\}/g,
   TEX_VERBATIM_START: /\\begin\{(verbatim\*?|lstlisting|minted|Verbatim)\}/,
   ACA_23_COSMIC:
     /\b(di era perkembangan teknologi|dewasa ini|(?:tidak|tak)\s+(?:dapat|bisa)\s+(?:dipungkiri|dimungkiri)|seiring\s+berjalannya\s+waktu|in today['’]s rapidly evolving|in the era of rapid)\b/i,
   ACA_23_COSMIC_OPENER_LINE:
-    /^\s*(?:di\s+zaman\s+(?:sekarang|modern)|di\s+era\s+(?:digital|globalisasi)|seiring\s+(?:dengan\s+)?(?:berkembangnya|perkembangan)\s+(?:zaman|teknologi))\b/i,
+    /^\s*(?:[*_]{1,2})?(?:di\s+zaman\s+(?:sekarang|modern)|di\s+era\s+(?:digital|globalisasi)|seiring\s+(?:dengan\s+)?(?:berkembangnya|perkembangan)\s+(?:zaman|teknologi))\b/i,
   ACA_23_COSMIC_OPENER_SENT:
     /[.!?]\s+(?:Di\s+zaman\s+(?:sekarang|modern)|Di\s+era\s+(?:digital|globalisasi)|Seiring\s+(?:dengan\s+)?(?:berkembangnya|perkembangan)\s+(?:zaman|teknologi))\b/,
   NONSTANDARD_PLACEHOLDER: [
-    /\b(?:TBD|TODO)\b/,
+    /\b(?:TBD|FIXME)\b/,
     /\[X{2,}\]/,
+    /\[\s*\?{2,}\s*\](?![(\[:])|\(\s*\?{2,}\s*\)/,
     /\(\s*citation needed\s*\)|\[\s*citation needed\s*\]/i,
     /(?<!\\[a-zA-Z]+\*?)\[\s*(?:cite|data|method|spec|fig)(?:\s*:[^\]]*|[\s_-]*\d+[^\]]*)\](?![(\[:])/i,
     /(?<!\\[a-zA-Z]+\*?)\[\s*(?:CITE|DATA|METHOD|SPEC|FIG)\s*\](?![(\[:])/,
+    /(?<!\\[a-zA-Z]+\*?)\[\s*(?:(?:INSERT|ISI|LENGKAPI|TAMBAHKAN)(?:\s*:[^\]]*|\s+[^\]]+)|BELUM\s+DIISI(?:\s*:[^\]]*|\s+[^\]]*)?)\](?![(\[:])/i,
   ],
+  TODO_TOKEN: /\bTODO\b/g,
+  TODO_SOFTWARE_NOUN:
+    /^\s*[-–]?\s*(?:list|lists|app|apps|application|applications|item|items|task|tasks|board|boards|manager|tracker|widget|feature|module|mvc|example|template|demo)\b/i,
   PANDOC_CITE_GROUP: /(?<!!)\[[^\[\]]*@[^\[\]]*\](?![(\[:])/g,
-  PANDOC_CITE_KEY: /(?<![\p{L}\p{N}._\\])@([\p{L}\p{N}_](?:[\p{L}\p{N}_:.\-]*[\p{L}\p{N}_])?)/gu,
-  PANDOC_CROSSREF: /^(?:fig|tbl|sec|eq|lst|thm|lem|cor|prp|cnj|def|exm|exr)-/i,
+  PANDOC_CITE_KEY: /(?<![\p{L}\p{N}._%+\\])(?<![\p{L}\p{N}]-)@([\p{L}\p{N}_](?:[\p{L}\p{N}_:.\-]*[\p{L}\p{N}_])?)/gu,
+  PANDOC_BARE_KEY: /(?<![\p{L}\p{N}._%+\-\\])@([\p{L}][\p{L}\p{N}_:.\-]*[\p{L}\p{N}_])/gu,
+  PANDOC_CROSSREF: /^(?:fig|tbl|sec|eq|lst|thm|lem|cor|prp|cnj|def|exm|exr)[-:\u2013]/i,
+  PANDOC_BARE_TLD: /\.(?:com|org|net|edu|gov|io|dev|app|id|uk|de|jp|fr|cn|au|ca|sg|my)$/i,
+  PANDOC_SOCIAL_CTX:
+    /\b(?:twitter|x\.com|instagram|ig|tiktok|github|gitlab|telegram|discord|youtube|linkedin|threads|mastodon|bluesky|akun|account|handle|username|mention|follow|ikuti|hubungi|contact|dm|tag)\b[^.!?\n]{0,20}$/i,
   ACA_23_GENERALIZATION:
     /\b(semua orang tahu|tidak ada yang meragukan|tak seorang pun meragukan|sudah menjadi rahasia umum|everyone knows|no one can deny|nobody can deny|it goes without saying|undeniably)\b/i,
   ACA_24_HYPE:
@@ -91,8 +101,34 @@ const PATTERNS = Object.freeze({
   ACA_32_OVERLEAF_SAMELINE_PLACEHOLDER: /(?<!\\)(?:\\\\)+\*?\s*\[(CITE|DATA|METHOD|SPEC|FIG)-\d+/,
   ACA_34_TRANSITION_OPENER:
     /^(oleh\s+karena\s+itu|selain\s+itu|namun\s+demikian|meskipun\s+demikian|di\s+sisi\s+lain|sebaliknya|akibatnya|konsekuensinya|implikasinya|selanjutnya|lebih\s+lanjut|dengan\s+demikian|sementara\s+itu|di\s+samping\s+itu|berdasarkan\s+hal\s+tersebut|sejalan\s+dengan\s+hal\s+tersebut|furthermore|moreover|however|consequently|as\s+a\s+result|therefore|nevertheless|nonetheless|in\s+addition|in\s+contrast|on\s+the\s+other\s+hand|additionally|similarly|meanwhile|conversely|specifically)(?=[,\s])/i,
-  REFERENCE_HEADING: /^(?:daftar\s+pustaka|references|bibliography|referensi)\b/i,
+  REFERENCE_HEADING:
+    /^(?:(?:\*\*|__)\s*)?(?:(?:bab\s+[ivx\d]+|[ivx\d]+\.?)\s+)?(?:daftar\s+pustaka|references|bibliography|referensi)(?:\s+(?:and|dan)\s+notes)?(?:\s*:)?(?:\s*(?:\*\*|__))?\s*:?\s*$/i,
 });
+
+const PANDOC_BARE_DENYLIST = new Set([
+  // CSS at-rules
+  "media", "import", "keyframes", "font-face", "supports", "layer", "charset", "namespace",
+  "page", "container", "property", "scope", "starting-style", "tailwind", "apply",
+  // Language decorators / annotations
+  "override", "deprecated", "suppresswarnings", "component", "injectable", "service",
+  "controller", "repository", "entity", "table", "column", "autowired", "transactional",
+  "bean", "configuration", "springbootapplication", "restcontroller", "getmapping",
+  "postmapping", "requestmapping", "test", "beforeeach", "aftereach", "dataclass",
+  "staticmethod", "classmethod", "abstractmethod", "lru_cache", "pytest", "app", "router",
+  "main", "observable", "state", "binding", "published", "discardableresult", "available",
+  "objc", "inline", "nullable", "nonnull", "notnull",
+  // JSDoc / Doxygen tags
+  "param", "returns", "return", "type", "typedef", "throws", "example", "see", "since",
+  "version", "author", "license", "todo", "note", "brief", "file", "class", "interface",
+  "enum", "module", "exports", "callback", "template", "augments", "extends", "implements",
+  "readonly", "private", "protected", "public", "internal", "link",
+  // BibTeX entry types mentioned in prose
+  "article", "inproceedings", "conference", "proceedings", "book", "inbook", "incollection",
+  "phdthesis", "mastersthesis", "techreport", "misc", "manual", "unpublished", "online",
+  "software", "dataset", "string", "preamble", "comment",
+  // Generic chat / system mentions
+  "here", "channel", "everyone", "all", "root", "localhost", "admin", "support", "info",
+]);
 
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -354,7 +390,10 @@ function extractListingLabels(lines) {
 }
 
 function stripInlineQuotes(line, isTex) {
-  let out = line.replace(/"[^"\n]*"/g, " ").replace(/\u201C[^\u201D\n]*\u201D/g, " ");
+  let out = isTex
+    ? line
+    : line.replace(/`[^`]*`/g, (seg) => seg.replace(/["\u201C\u201D]/g, " "));
+  out = out.replace(/"[^"\n]*"/g, " ").replace(/\u201C[^\u201D\n]*\u201D/g, " ");
   if (isTex) {
     out = out.replace(/``(?:[^'\n]|'(?!'))*''/g, " ");
   }
@@ -362,7 +401,9 @@ function stripInlineQuotes(line, isTex) {
 }
 
 function stripQuotesWithState(line, isTex, inMultilineQuote) {
-  let working = line;
+  let working = isTex
+    ? line
+    : line.replace(/`[^`]*`/g, (seg) => seg.replace(/["\u201C\u201D]/g, " "));
   let nextState = inMultilineQuote;
 
   if (nextState) {
@@ -377,8 +418,9 @@ function stripQuotesWithState(line, isTex, inMultilineQuote) {
   working = stripInlineQuotes(working, isTex);
 
   if (!isTex) {
-    const openIdx = working.search(/["\u201C]/);
-    if (openIdx !== -1) {
+    const openMatch = working.match(/(?:^|[\s(\[{])(["\u201C])/);
+    if (openMatch) {
+      const openIdx = openMatch.index + openMatch[0].length - 1;
       working = working.slice(0, openIdx);
       nextState = true;
     }
@@ -445,8 +487,72 @@ function stripCodeAndRefTokens(line, isTex) {
   return out;
 }
 
+function isTocAbstractValue(raw) {
+  const t = String(raw || "").trim();
+  if (!t) return true;
+  if (/\.{3,}|…{2,}|·{3,}/.test(t)) return true;
+  return /^[.\s·…]*[ivxlcdm\d]+[.\s]*$/i.test(t);
+}
+
+function parseMdAbstractHeading(rawLine) {
+  if (!rawLine || /^\s*(?:[>|]|[-*+]\s|\d+[.)]\s)/.test(rawLine)) return null;
+  const trimmed = rawLine.trim();
+  if (!trimmed || /\.{3,}|…{2,}|·{3,}/.test(trimmed)) return null;
+
+  // 1. Inline hash abstract: "## Abstrak: teks..." or "## **Abstrak:** teks..."
+  const hashInline = trimmed.match(
+    /^#{1,6}\s+(?:\*\*|__)?(?:Abstrak|Abstract)(?:\*\*|__)?\s*:\s*(?:\*\*|__)?[ \t]*(\S.*)$/i
+  );
+  if (hashInline) {
+    return isTocAbstractValue(hashInline[1]) ? null : { kind: "inline", inlineText: hashInline[1] };
+  }
+
+  // 2. Block hash abstract: "# Abstrak", "## **ABSTRAK**", "#### Abstract:", "# Abstrak (Bahasa Indonesia)"
+  if (
+    /^#{1,6}\s+(?:\*\*|__)?(?:Abstrak|Abstract)(?:\*\*|__)?(?:\s*:|\s*\([^)]*\)|\s*[/\u2014\u2013-]\s*(?:Abstrak|Abstract|Ringkasan|Summary))?\s*(?:\*\*|__)?\s*:?\s*$/i.test(
+      trimmed
+    )
+  ) {
+    return { kind: "block" };
+  }
+
+  // 3. Inline bold/bare abstract: "Abstrak: teks...", "**Abstrak:** teks...", "**Abstract**: teks..."
+  const bareInline = trimmed.match(
+    /^(?:\*\*|__)?(?:Abstrak|Abstract)(?:\*\*|__)?\s*:\s*(?:\*\*|__)?[ \t]*(\S.*)$/i
+  );
+  if (bareInline) {
+    return isTocAbstractValue(bareInline[1]) ? null : { kind: "inline", inlineText: bareInline[1] };
+  }
+
+  // 4. Block bold/bare abstract: "ABSTRAK", "ABSTRAK:", "**Abstrak**", "**ABSTRAK:**", "**Abstrak**:"
+  if (/^(?:\*\*|__)?(?:Abstrak|Abstract):?(?:\*\*|__)?\s*:?\s*$/i.test(trimmed)) {
+    return { kind: "block" };
+  }
+
+  return null;
+}
+
+function isMdAbstractStopLine(rawLine) {
+  const trimmed = rawLine.trim();
+  if (!trimmed) return false;
+  if (/^#{1,6}\s+/.test(trimmed)) return true;
+  if (/^(?:\*\*|__|\*)?(?:Kata\s+Kunci|Keywords)\b/i.test(trimmed)) return true;
+  if (parseMdAbstractHeading(rawLine) !== null) return true;
+  if (/^(?:\*\*|__)?(?:Daftar\s+Isi|Kata\s+Pengantar|Daftar\s+Tabel|Daftar\s+Gambar)(?:\*\*|__)?\s*:?\s*$/i.test(trimmed)) {
+    return true;
+  }
+  if (/^(?:\*\*|__)?(?:Bab\s+[IVX\d]+|Chapter\s+[IVX\d]+|\d+\.?\s+(?:Pendahuluan|Introduction))\b/i.test(trimmed)) {
+    return true;
+  }
+  if (/^(?:\*\*|__)(?:Pendahuluan|Introduction)(?:\*\*|__)\s*$/i.test(trimmed)) return true;
+  if (/^(?:PENDAHULUAN|INTRODUCTION)\s*$/.test(trimmed)) return true;
+  if (/^[-*_]{3,}\s*$/.test(trimmed)) return true;
+  return false;
+}
+
 function extractAbstracts(text, isTex, precomputedActiveLines = null) {
-  const activeText = (precomputedActiveLines || getActiveLines(text, isTex)).join("\n");
+  const activeLines = precomputedActiveLines || getActiveLines(text, isTex);
+  const activeText = activeLines.join("\n");
   const results = [];
 
   if (isTex) {
@@ -482,17 +588,46 @@ function extractAbstracts(text, isTex, precomputedActiveLines = null) {
     return results;
   }
 
-  const mdRe =
-    /^(?:#{1,3}\s+(?:Abstrak|Abstract)\b[^\n]*|(?:\*\*|__)(?:Abstrak|Abstract)(?:\*\*|__)\s*|(?:Abstrak|Abstract)[ \t]*(?=\n))\n+(?!#{1,3}\s+|(?:Daftar\s+Isi|Kata\s+Pengantar|Abstrak|Abstract|Bab\s+[IVX\d]+|Chapter\s+[IVX\d]+|1\.?\s+(?:Pendahuluan|Introduction))\b)([\s\S]*?)(?=\n#{1,3}\s+|\n(?:\*\*|__|\*)?(?:Kata Kunci|Keywords)\b|\n(?:\*\*|__)(?:Bab|Chapter|Pendahuluan|Introduction)\b|\n(?:Abstrak|Abstract|Kata\s+Pengantar|Daftar\s+Isi)[ \t]*(?:\n|$)|\n(?:BAB\s+[IVX\d]+|Chapter\s+[IVX\d]+|1\.?\s+(?:Pendahuluan|Introduction))\b|(?![\s\S]))/gim;
-  let m;
-  while ((m = mdRe.exec(activeText)) !== null) {
-    const line = activeText.slice(0, m.index).split("\n").length;
-    const body = m[1]
+  for (let i = 0; i < activeLines.length; i++) {
+    const hit = parseMdAbstractHeading(activeLines[i]);
+    if (!hit) continue;
+
+    const startLine = i + 1;
+    const bodyLines = [];
+    let j = i + 1;
+
+    if (hit.kind === "inline") {
+      bodyLines.push(hit.inlineText);
+      while (j < activeLines.length) {
+        const nextLine = activeLines[j];
+        if (!nextLine.trim() || isMdAbstractStopLine(nextLine)) break;
+        bodyLines.push(nextLine);
+        j += 1;
+      }
+    } else {
+      while (j < activeLines.length && !activeLines[j].trim()) j += 1;
+      if (j >= activeLines.length || isMdAbstractStopLine(activeLines[j])) {
+        continue;
+      }
+      while (j < activeLines.length) {
+        const nextLine = activeLines[j];
+        if (isMdAbstractStopLine(nextLine)) break;
+        bodyLines.push(nextLine);
+        j += 1;
+      }
+    }
+
+    const body = bodyLines
+      .join("\n")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
       .replace(/[*_`]/g, "")
       .trim();
-    results.push({ line, text: body });
+    if (body) {
+      results.push({ line: startLine, text: body });
+    }
+    i = j - 1;
   }
+
   return results;
 }
 
@@ -503,17 +638,20 @@ function countWords(text) {
     .filter((tok) => /[\p{L}\p{N}]/u.test(tok)).length;
 }
 
-function extractPlaceholders(activeLine, relName, lineNo, placeholders) {
-  PATTERNS.PLACEHOLDER.lastIndex = 0;
+function extractPlaceholders(activeLine, isTex, relName, lineNo, placeholders) {
+  const re = isTex ? PATTERNS.PLACEHOLDER_BRACKET : PATTERNS.PLACEHOLDER;
+  re.lastIndex = 0;
   let pm;
-  while ((pm = PATTERNS.PLACEHOLDER.exec(activeLine)) !== null) {
+  while ((pm = re.exec(activeLine)) !== null) {
     placeholders.push({ file: relName, line: lineNo, token: pm[0] });
   }
 }
 
 function scanNonstandardPlaceholders(unquotedLine, isTex, relName, lineNo, findings) {
   if (!unquotedLine) return;
-  const probe = stripCodeAndRefTokens(unquotedLine, isTex).replace(PATTERNS.PLACEHOLDER, " ");
+  const probe = stripCodeAndRefTokens(unquotedLine, isTex)
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(PATTERNS.PLACEHOLDER, " ");
   for (const re of PATTERNS.NONSTANDARD_PLACEHOLDER) {
     const m = probe.match(re);
     if (m) {
@@ -526,21 +664,57 @@ function scanNonstandardPlaceholders(unquotedLine, isTex, relName, lineNo, findi
       });
     }
   }
+  for (const tm of probe.matchAll(PATTERNS.TODO_TOKEN)) {
+    const tail = probe.slice(tm.index + tm[0].length);
+    if (PATTERNS.TODO_SOFTWARE_NOUN.test(tail)) continue;
+    findings.push({
+      file: relName,
+      line: lineNo,
+      rule: "ACA-36",
+      severity: "error",
+      message: `Unresolved non-standard placeholder "${tm[0]}"; use the [DATA-01: ...] convention or fill it in.`,
+    });
+    break;
+  }
 }
 
 function extractPandocCitations(unquotedLine, relName, lineNo, state) {
   if (!unquotedLine) return;
-  const probe = unquotedLine.replace(/`[^`]*`/g, " ");
-  for (const group of probe.match(PATTERNS.PANDOC_CITE_GROUP) || []) {
-    for (const m of group.matchAll(PATTERNS.PANDOC_CITE_KEY)) {
-      const key = m[1];
-      if (PATTERNS.PANDOC_CROSSREF.test(key)) continue;
-      if (/^NEEDED_/i.test(key)) {
-        state.placeholders.push({ file: relName, line: lineNo, token: `[@${key}]` });
-      } else {
-        state.citations.push({ file: relName, line: lineNo, key });
-      }
+  const probe = unquotedLine
+    .replace(/`[^`]*`|\$[^$]*\$/g, " ")
+    .replace(/!?\[[^\[\]]*\]\([^)]*\)/g, " ")
+    .replace(/https?:\/\/\S+/g, " ");
+
+  const recordKey = (key, inBrackets = false) => {
+    if (PATTERNS.PANDOC_CROSSREF.test(key)) return;
+    if (/^NEEDED_/i.test(key)) {
+      state.placeholders.push({ file: relName, line: lineNo, token: inBrackets ? `[@${key}]` : `@${key}` });
+    } else {
+      state.citations.push({ file: relName, line: lineNo, key });
     }
+  };
+
+  // 1. Bracketed Pandoc citation groups: [@key], [@a; @b], [-@key], [@NEEDED_01]
+  const withoutGroups = probe.replace(PATTERNS.PANDOC_CITE_GROUP, (group) => {
+    for (const m of group.matchAll(PATTERNS.PANDOC_CITE_KEY)) {
+      if (group[m.index + m[0].length] === "/") continue;
+      recordKey(m[1], true);
+    }
+    return " ";
+  });
+
+  // 2. Bare narrative Pandoc citations: @hantu, @smith2024, @NEEDED_01
+  for (const m of withoutGroups.matchAll(PATTERNS.PANDOC_BARE_KEY)) {
+    const nextCh = withoutGroups[m.index + m[0].length];
+    if (nextCh === "/" || nextCh === "(") continue;
+    const key = m[1];
+    if (key.length < 3) continue;
+    if (PATTERNS.PANDOC_CROSSREF.test(key)) continue;
+    if (PATTERNS.PANDOC_BARE_TLD.test(key)) continue;
+    if (PANDOC_BARE_DENYLIST.has(key.toLowerCase())) continue;
+    const prefix = withoutGroups.slice(Math.max(0, m.index - 32), m.index);
+    if (PATTERNS.PANDOC_SOCIAL_CTX.test(prefix)) continue;
+    recordKey(key, "");
   }
 }
 
@@ -580,7 +754,10 @@ function extractTexCitations(activeLine, relName, lineNo, state) {
         consumedAny = true;
         for (const rawKey of grp.content.split(",")) {
           const key = rawKey.trim();
-          if (key && !/^NEEDED_/i.test(key)) {
+          if (!key) continue;
+          if (/^NEEDED_/i.test(key)) {
+            state.placeholders.push({ file: relName, line: lineNo, token: `\\${m[1]}{${key}}` });
+          } else {
             state.citations.push({ file: relName, line: lineNo, key });
           }
         }
@@ -599,7 +776,10 @@ function extractTexCitations(activeLine, relName, lineNo, state) {
       }
       for (const rawKey of grp.content.split(",")) {
         const key = rawKey.trim();
-        if (key && !/^NEEDED_/i.test(key)) {
+        if (!key) continue;
+        if (/^NEEDED_/i.test(key)) {
+          state.placeholders.push({ file: relName, line: lineNo, token: `\\${m[1]}{${key}}` });
+        } else {
           state.citations.push({ file: relName, line: lineNo, key });
         }
       }
@@ -691,7 +871,7 @@ function parseBibContent(text, relName) {
         advance(2);
         continue;
       }
-      if (c === '"' && openDelim === "{") {
+      if (c === '"' && openDelim === "{" && depth === 1) {
         inQuotes = !inQuotes;
         advance();
         continue;
@@ -858,10 +1038,12 @@ function scanProseHygieneLine(
 
     scanNonstandardPlaceholders(unquotedLine, isTex, relName, lineNo, findings);
 
+    const proseProbe = stripCodeAndRefTokens(unquotedLine, isTex).replace(/https?:\/\/\S+/g, " ");
+
     if (
-      PATTERNS.ACA_23_COSMIC.test(unquotedLine) ||
-      PATTERNS.ACA_23_COSMIC_OPENER_LINE.test(unquotedLine) ||
-      PATTERNS.ACA_23_COSMIC_OPENER_SENT.test(unquotedLine)
+      PATTERNS.ACA_23_COSMIC.test(proseProbe) ||
+      PATTERNS.ACA_23_COSMIC_OPENER_LINE.test(proseProbe) ||
+      PATTERNS.ACA_23_COSMIC_OPENER_SENT.test(proseProbe)
     ) {
       findings.push({
         file: relName,
@@ -872,7 +1054,7 @@ function scanProseHygieneLine(
       });
     }
 
-    if (PATTERNS.ACA_23_GENERALIZATION.test(unquotedLine)) {
+    if (PATTERNS.ACA_23_GENERALIZATION.test(proseProbe)) {
       findings.push({
         file: relName,
         line: lineNo,
@@ -882,7 +1064,7 @@ function scanProseHygieneLine(
       });
     }
 
-    const hypeProbe = unquotedLine.replace(PATTERNS.ACA_24_TECHNICAL_ALLOWED, " ");
+    const hypeProbe = proseProbe.replace(PATTERNS.ACA_24_TECHNICAL_ALLOWED, " ");
     if (PATTERNS.ACA_24_HYPE.test(hypeProbe)) {
       findings.push({
         file: relName,
@@ -902,7 +1084,7 @@ function scanProseHygieneLine(
     }
 
     if (checkIdThesisVoice && !isHeadingLine && !isTableRow) {
-      const voiceProbe = unquotedLine.replace(PATTERNS.ACA_25_PENULIS_ALLOWED, " ");
+      const voiceProbe = proseProbe.replace(PATTERNS.ACA_25_PENULIS_ALLOWED, " ");
       const vm = voiceProbe.match(PATTERNS.ACA_25_ID_PRONOUN);
       if (vm) {
         findings.push({
@@ -915,12 +1097,11 @@ function scanProseHygieneLine(
       }
     }
 
-    if (checkIdEyd && unquotedLine) {
-      const eydProbe = stripCodeAndRefTokens(unquotedLine, isTex);
+    if (checkIdEyd && proseProbe) {
       PATTERNS.ACA_30_EYD_NONSTANDARD.lastIndex = 0;
       const seenEyd = new Set();
       let em;
-      while ((em = PATTERNS.ACA_30_EYD_NONSTANDARD.exec(eydProbe)) !== null) {
+      while ((em = PATTERNS.ACA_30_EYD_NONSTANDARD.exec(proseProbe)) !== null) {
         const found = em[1];
         const key = found.toLowerCase();
         if (seenEyd.has(key)) continue;
@@ -936,9 +1117,11 @@ function scanProseHygieneLine(
       }
     }
 
-    const dashProbe = isTex
-      ? stripTexTableDashCells(stripTexHeaderFooterMacros(unquotedLine))
-      : unquotedLine;
+    const dashProbe = (
+      isTex
+        ? stripCodeAndRefTokens(stripTexTableDashCells(stripTexHeaderFooterMacros(unquotedLine)), true)
+        : stripCodeAndRefTokens(unquotedLine, false)
+    ).replace(/https?:\/\/\S+/g, " ");
     if (
       dashProbe.includes("\u2014") ||
       PATTERNS.ACA_26_SPACED_ENDASH.test(dashProbe) ||
@@ -954,7 +1137,7 @@ function scanProseHygieneLine(
       });
     }
 
-    if (PATTERNS.ACA_32_STATIC_REF.test(unquotedLine)) {
+    if (PATTERNS.ACA_32_STATIC_REF.test(proseProbe)) {
       findings.push({
         file: relName,
         line: lineNo,
@@ -1025,6 +1208,7 @@ function isNonNarrativeLine(trimmed, isTex) {
 
 function scanRepeatedOpeners(activeLines, isTex, relName, findings) {
   let inReferences = false;
+  let refHeadingLevel = 0;
   let inTexBibEnv = false;
   let inTexBlockEnv = false;
   let prevOpener = null;
@@ -1071,9 +1255,26 @@ function scanRepeatedOpeners(activeLines, isTex, relName, findings) {
       }
     } else {
       const hm = activeLine.match(/^(#{1,6})\s+(.+)/);
+      if (REF_LIST_HEADING.test(activeLine)) {
+        inReferences = true;
+        refHeadingLevel = hm ? hm[1].length : 0;
+        prevOpener = null;
+        inParagraph = false;
+        continue;
+      }
+      if (inReferences && REF_LIST_END.test(activeLine)) {
+        if (!hm || refHeadingLevel === 0 || hm[1].length <= refHeadingLevel) {
+          inReferences = false;
+          refHeadingLevel = 0;
+        }
+        prevOpener = null;
+        inParagraph = false;
+        continue;
+      }
       if (hm) {
         if (hm[1].length <= 3) {
           inReferences = PATTERNS.REFERENCE_HEADING.test(hm[2].trim());
+          refHeadingLevel = inReferences ? hm[1].length : 0;
         }
         prevOpener = null;
         inParagraph = false;
@@ -1118,19 +1319,72 @@ function scanRepeatedOpeners(activeLines, isTex, relName, findings) {
 }
 
 const REF_LIST_HEADING =
-  /^\s*(?:#{1,6}\s+)?(?:\*\*|__)?(?:(?:bab\s+[ivx\d]+|[ivx\d]+\.?)\s+)?(?:daftar\s+pustaka|references|bibliography|referensi)(?:\s+(?:and|dan)\s+notes)?(?:\*\*|__)?\s*:?\s*$/i;
-const REF_LIST_END = /^\s*(?:#{1,6}\s+\S|(?:LAMPIRAN|APPENDIX|BAB\s+[IVX\d]+)\b)/;
-const REF_ENTRY_START = /^(?:\s*(?:\[\d+\]|\d+\.\s|[-*+]\s)|\p{Lu}[\p{L}'’\-]+,\s)/u;
+  /^\s*(?:#{1,6}\s+)?(?:\*\*|__)?(?:(?:bab\s+[ivx\d]+|[ivx\d]+\.?)\s+)?(?:daftar\s+pustaka|references|bibliography|referensi)(?:\s+(?:and|dan)\s+notes)?(?:\s*:)?(?:\*\*|__)?\s*:?\s*$/i;
+const REF_LIST_END =
+  /^\s*(?:#{1,6}\s+\S|(?:LAMPIRAN|APPENDIX|BAB\s+[IVX\d]+)\b|(?:\*\*|__)(?:Lampiran|Appendix|Bab\s+[IVX\d]+)\b)/;
+const REF_ENTRY_START = /^(?:\s*(?:\[\d+\]|\d+[.)]\s|[-*+]\s)|\p{Lu}[\p{L}'’\-]+,\s)/u;
+const GEO_PLACES = new Set([
+  // Indonesian provinces & islands (surname-safe)
+  "indonesia", "aceh", "sumatera", "sumatra", "riau", "jambi", "bengkulu", "lampung",
+  "bangka", "belitung", "banten", "jawa", "java", "jakarta", "yogyakarta", "jogjakarta",
+  "bali", "lombok", "sumbawa", "kalimantan", "borneo", "sulawesi", "gorontalo", "maluku", "papua",
+  // Major Indonesian cities & regencies
+  "bandung", "surabaya", "semarang", "medan", "makassar", "malang", "bogor", "depok",
+  "tangerang", "bekasi", "solo", "surakarta", "palembang", "padang", "pekanbaru", "batam",
+  "denpasar", "mataram", "kupang", "pontianak", "banjarmasin", "balikpapan", "samarinda",
+  "palangkaraya", "tarakan", "manado", "palu", "kendari", "ambon", "ternate", "jayapura",
+  "sorong", "merauke", "sleman", "bantul", "cirebon", "kediri", "jember", "sidoarjo",
+  "gresik", "banyuwangi", "tasikmalaya", "sukabumi", "cimahi", "garut", "purwokerto",
+  "magelang", "salatiga", "kudus", "tegal", "pekalongan", "blitar", "madiun", "pasuruan",
+  "probolinggo", "serang", "cilegon", "binjai", "gianyar", "badung", "ubud",
+  // Major countries, regions & global conference cities (surname-safe)
+  "malaysia", "singapore", "singapura", "thailand", "vietnam", "philippines", "filipina",
+  "brunei", "japan", "jepang", "tokyo", "kyoto", "osaka", "korea", "seoul", "china",
+  "tiongkok", "beijing", "shanghai", "taiwan", "taipei", "india", "australia", "melbourne",
+  "europe", "eropa", "asia", "africa", "afrika", "america", "amerika", "usa",
+  "london", "paris", "berlin", "munich", "amsterdam", "zurich", "geneva", "barcelona",
+  "vienna", "prague", "toronto", "vancouver", "montreal", "dubai", "istanbul", "moscow",
+]);
+const NON_AUTHOR_HEAD =
+  /^(?:kota|kabupaten|kab|provinsi|prov|wilayah|daerah|kecamatan|kelurahan|desa|pulau|negara|kawasan|dataset|korpus|corpus|model|metode|algoritma|algorithm|framework|library|sistem|aplikasi|platform|software|arsitektur|architecture|protokol|protocol|standar|standard|tabel|gambar|bagan|grafik|table|figure|lampiran|appendix|bab|chapter|section|versi|version|tahap|phase|studi|study|kajian|penelitian|hasil|evaluasi|analisis|pengujian|undang-undang|uu|peraturan|permen|pp|kepmen|pasal|ayat|skala|scale|semester|periode|period|bulan|tahun|year|konferensi|conference|seminar|simposium|symposium|workshop|kurikulum|sensus|survei|survey|program|proyek|project|indeks|index|jawa|sumatera|sumatra|kalimantan|sulawesi|nusa|papua|maluku)$/i;
 const NOT_AUTHORS =
-  /^(?:januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember|january|february|march|may|june|july|august|october|december|tabel|gambar|table|figure|bab|chapter|tahun|year|periode|period|semester|tahap|phase|versi|version|skala|scale|ini|tersebut|study|penelitian|kajian|hasil|metode|model|sistem|dataset|data|evaluasi|analisis|pengujian|pustaka|kasus|nasional|global|undang-undang|peraturan|pasal|ayat|lihat|dikutip|misalnya|dalam|see|cited|compare|indonesia|jakarta|bandung|surabaya|yogyakarta|semarang|medan|makassar|prisma|consort|strobe|coreq|eyd|kbbi|iso|ieee|acm|python|java|linux|windows|android|tensorflow|pytorch|react|docker)$/i;
+  /^(?:januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember|january|february|march|may|june|july|august|october|december|tabel|gambar|table|figure|bab|chapter|tahun|year|periode|period|semester|tahap|phase|versi|version|skala|scale|ini|tersebut|this|our|present|current|proposed|study|penelitian|kajian|hasil|metode|model|sistem|dataset|data|evaluasi|analisis|pengujian|pustaka|kasus|nasional|global|undang-undang|peraturan|pasal|ayat|lihat|dikutip|misalnya|dalam|see|cited|compare|utara|selatan|timur|barat|tengah|tenggara|pusat|prisma|consort|strobe|coreq|eyd|kbbi|iso|ieee|acm|python|java|linux|windows|android|tensorflow|pytorch|react|docker)$/i;
 const NAME_PARTICLES = new Set(["van", "der", "de", "den", "la", "le", "da", "dos", "del", "al", "el", "bin", "binti"]);
-const PAREN_PART =
-  /^(?:(?:lihat(?:\s+juga)?|see(?:\s+also)?|dikutip\s+dalam|cited\s+in|dalam|misalnya,?|cf\.|e\.g\.,?|i\.e\.,?|compare)\s+)?(\p{Lu}[^,()\d]{1,60}?),\s*((?:19|20)\d{2})[a-z]?(?:,\s*(?:pp?|hlm|hal|h)\.\s*[\d\-–]+)?$/u;
+const CITE_PREFIX_SRC =
+  "(?:(?:lihat(?:\\s+juga)?|see(?:\\s+also)?|dikutip\\s+dalam|cited\\s+in|dalam|misalnya,?|cf\\.|e\\.g\\.,?|i\\.e\\.,?|compare)\\s+)?";
+const CITE_PAGE_SUFFIX_SRC = "(?:(?:,\\s*(?:pp?|hlm|hal|h)\\.|\\s*:)\\s*[\\d\\-–]+)?";
+const SURNAME_SRC =
+  "(?:(?:van|der|de|den|la|le|da|dos|del|al|el|bin|binti)\\s+){0,2}\\p{Lu}[\\p{L}'’\\-]+";
+const PAREN_PART_COMMA = new RegExp(
+  `^${CITE_PREFIX_SRC}(\\p{Lu}[^,()\\d]{1,60}?),\\s*((?:19|20)\\d{2}[a-z]?(?:,\\s*(?:19|20)\\d{2}[a-z]?)*)${CITE_PAGE_SUFFIX_SRC}$`,
+  "u"
+);
+const PAREN_PART_NOCOMMA = new RegExp(
+  `^${CITE_PREFIX_SRC}(${SURNAME_SRC}(?:\\s+(?:et\\s+al\\.?|dkk\\.?)|\\s+(?:&|dan|and)\\s+${SURNAME_SRC})?)\\s+((?:19|20)\\d{2})[a-z]?${CITE_PAGE_SUFFIX_SRC}$`,
+  "u"
+);
 const NARRATIVE_CITE =
-  /(\p{Lu}[\p{L}'’\-]+)(?:\s+(?:et al\.|dkk\.)|\s+(?:&|dan|and)\s+\p{Lu}[\p{L}'’\-]+)?\s+\(((?:19|20)\d{2})[a-z]?(?:,[^)]*)?\)/gu;
+  /(\p{Lu}[\p{L}'’\-]+)(?:\s+(et\s+al\.?|dkk\.?)|\s+(?:&|dan|and)\s+\p{Lu}[\p{L}'’\-]+)?\s+\(((?:19|20)\d{2})[a-z]?(?:[,:][^)]*)?\)/gu;
+const PRECEDING_LOCATION_CTX =
+  /\b(?:di|ke|dari|kota|kabupaten|kab\.?|provinsi|prov\.?|wilayah|daerah|kecamatan|kelurahan|desa|pulau|negara|kawasan|region|berlokasi\s+di|bertempat\s+di|dilaksanakan\s+di|diselenggarakan\s+di|held\s+in|conducted\s+in|located\s+in|based\s+in|city\s+of|province\s+of)\s*$/i;
+const PRECEDING_NARRATIVE_NON_AUTHOR =
+  /\b(?:dataset|korpus|corpus|aplikasi|platform|perangkat\s+lunak|software|versi|version|tabel|gambar|bagan|grafik|lampiran|bab|chapter|section|tahap|phase|periode|semester|skala|konferensi|conference|seminar|simposium|symposium|workshop|undang-undang|uu|peraturan|permen|pp|kepmen|pasal|ayat|kurikulum|sensus|survei|survey|indeks|index)\s*$/i;
 const NUMERIC_CITE = /(?<![\p{L}\p{N}_\]\\])\[(\d{1,3}(?:\s*[,\-–]\s*\d{1,3}){0,20})\](?![(:\[])/gu;
-const NUMERIC_INTERVAL_CTX =
-  /(?:\b(?:skala|rentang|interval|range|scale|likert|ci|skor|nilai|score|level|kelas|usia|umur|tahap|bobot|dimensi|rasio|indeks|kadar)\s*$|\b\d{1,2}%\s*ci\s*$)/i;
+const NUMERIC_TWO_BOUND = /^(\d{1,3})\s*([,\-–])\s*(\d{1,3})$/;
+const STRONG_INTERVAL_CTX =
+  /(?:\b(?:skala|rentang|interval|range|scale|likert|ci|kisaran|batas)\s*$|\b\d{1,2}%\s*ci\s*$)/i;
+const WEAK_INTERVAL_CTX =
+  /\b(?:skor|nilai|score|level|kelas|usia|umur|tahap|bobot|dimensi|rasio|indeks|kadar)\s*$/i;
+
+function stripDiacritics(str) {
+  return String(str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function isNonAuthorToken(tok) {
+  return NOT_AUTHORS.test(tok) || GEO_PLACES.has(tok.toLowerCase());
+}
 
 function extractAuthorCandidates(rawAuthor) {
   const primary = String(rawAuthor || "")
@@ -1143,11 +1397,9 @@ function extractAuthorCandidates(rawAuthor) {
     .map((t) => t.replace(/^[("'’]+|[.,;:)'"]+$/g, ""))
     .filter((t) => t.length >= 2 && /[\p{L}]/u.test(t));
   if (rawTokens.length === 0) return [];
-  if (rawTokens.some((t) => NOT_AUTHORS.test(t))) {
-    // Reject obvious non-author phrases such as "Penelitian Ini" or "Kajian Pustaka"
-    if (rawTokens.every((t) => NOT_AUTHORS.test(t) || NAME_PARTICLES.has(t.toLowerCase()))) return [];
-  }
-  const meaningful = rawTokens.filter((t) => !NAME_PARTICLES.has(t.toLowerCase()) && !NOT_AUTHORS.test(t));
+  if (NON_AUTHOR_HEAD.test(rawTokens[0])) return [];
+  if (rawTokens.every((t) => isNonAuthorToken(t) || NAME_PARTICLES.has(t.toLowerCase()))) return [];
+  const meaningful = rawTokens.filter((t) => !NAME_PARTICLES.has(t.toLowerCase()) && !isNonAuthorToken(t));
   if (meaningful.length === 0) return [];
   if (meaningful.length === 1) return [meaningful[0]];
   // Prefer last meaningful token (handles "Siti Rahmawati" & "Van der Meer"), plus first token (corporate / inverted names)
@@ -1156,7 +1408,7 @@ function extractAuthorCandidates(rawAuthor) {
   return last.toLowerCase() === first.toLowerCase() ? [last] : [last, first];
 }
 
-function extractProseCitations(line, relName, lineNo, out, { isTableRow = false } = {}) {
+function extractProseCitations(line, relName, lineNo, out) {
   if (!line) return;
   const probe = line.replace(/`[^`]*`|\$[^$]*\$|https?:\/\/\S+/g, " ");
   const add = (cite) => out.push({ file: relName, line: lineNo, ...cite });
@@ -1166,34 +1418,57 @@ function extractProseCitations(line, relName, lineNo, out, { isTableRow = false 
     add({ kind: "author-year", surname: candidates[0], candidates, year, severity });
   };
   for (const group of probe.matchAll(/\(([^()]*)\)/g)) {
+    const beforeParen = probe.slice(Math.max(0, group.index - 36), group.index);
+    const isLocationParen = PRECEDING_LOCATION_CTX.test(beforeParen);
     for (const part of group[1].split(";")) {
-      const m = part.trim().match(PAREN_PART);
-      if (m) addAuthorYear(m[1], m[2], "error");
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const mc = trimmed.match(PAREN_PART_COMMA);
+      if (mc) {
+        if (isLocationParen && !/(?:et\s+al\.?|dkk\.?|&|\bdan\b|\band\b)/i.test(mc[1])) continue;
+        const years = mc[2].match(/(?:19|20)\d{2}/g) || [];
+        for (const yr of years) addAuthorYear(mc[1], yr, "error");
+        continue;
+      }
+      const mn = trimmed.match(PAREN_PART_NOCOMMA);
+      if (mn) {
+        if (isLocationParen && !/(?:et\s+al\.?|dkk\.?|&|\bdan\b|\band\b)/i.test(mn[1])) continue;
+        addAuthorYear(mn[1], mn[2], "error");
+      }
     }
   }
   for (const m of probe.matchAll(NARRATIVE_CITE)) {
-    addAuthorYear(m[1], m[2], "warning");
-  }
-  if (!isTableRow) {
-    for (const m of probe.matchAll(NUMERIC_CITE)) {
-      const prefix = probe.slice(Math.max(0, m.index - 28), m.index);
-      if (NUMERIC_INTERVAL_CTX.test(prefix)) continue;
-      const numbers = [];
-      let valid = true;
-      for (const piece of m[1].split(",")) {
-        const parts = piece.split(/[\-–]/).map((n) => Number.parseInt(n.trim(), 10));
-        if (parts.length > 2 || parts.some((n) => Number.isNaN(n))) {
-          valid = false;
-          break;
-        }
-        const from = parts[0];
-        const to = parts.length === 2 ? parts[1] : from;
-        if (to < from || to - from > 50) continue;
-        for (let n = from; n <= to; n++) numbers.push(n);
-      }
-      if (!valid || numbers.length === 0 || numbers.includes(0)) continue;
-      for (const number of numbers) add({ kind: "numeric", number, severity: "error" });
+    const before = probe.slice(Math.max(0, m.index - 40), m.index);
+    const hasMultiAuthorMarker = Boolean(m[2]) || /\s+(?:&|dan|and)\s+/i.test(m[0]);
+    if (!hasMultiAuthorMarker) {
+      if (PRECEDING_LOCATION_CTX.test(before) || PRECEDING_NARRATIVE_NON_AUTHOR.test(before)) continue;
     }
+    addAuthorYear(m[1], m[3], "warning");
+  }
+  for (const m of probe.matchAll(NUMERIC_CITE)) {
+    const twoBound = m[1].match(NUMERIC_TWO_BOUND);
+    if (twoBound) {
+      const prefix = probe.slice(Math.max(0, m.index - 28), m.index);
+      const from = Number.parseInt(twoBound[1], 10);
+      const sep = twoBound[2];
+      if (STRONG_INTERVAL_CTX.test(prefix)) continue;
+      if (WEAK_INTERVAL_CTX.test(prefix) && (sep !== "," || from <= 1)) continue;
+    }
+    const numbers = [];
+    let valid = true;
+    for (const piece of m[1].split(",")) {
+      const parts = piece.split(/[\-–]/).map((n) => Number.parseInt(n.trim(), 10));
+      if (parts.length > 2 || parts.some((n) => Number.isNaN(n))) {
+        valid = false;
+        break;
+      }
+      const from = parts[0];
+      const to = parts.length === 2 ? parts[1] : from;
+      if (to < from || to - from > 50) continue;
+      for (let n = from; n <= to; n++) numbers.push(n);
+    }
+    if (!valid || numbers.length === 0 || numbers.includes(0)) continue;
+    for (const number of numbers) add({ kind: "numeric", number, severity: "error" });
   }
 }
 
@@ -1216,7 +1491,7 @@ function checkReferenceParity(agg, options) {
 
   const numbers = new Set();
   for (const r of nonEmptyRefLines) {
-    const m = r.text.match(/^\s*(?:[-*+]\s+)?(?:\[(\d{1,3})\]|(\d{1,3})\.\s)/);
+    const m = r.text.match(/^\s*(?:[-*+]\s+)?(?:\[(\d{1,3})\]|(\d{1,3})[.)]\s)/);
     if (m) numbers.add(Number.parseInt(m[1] || m[2], 10));
   }
 
@@ -1231,24 +1506,25 @@ function checkReferenceParity(agg, options) {
       }
       text += " " + refLines[j].text;
     }
-    windows.push({ first: r.text, text });
+    windows.push({ firstNorm: stripDiacritics(r.text), text });
   }
 
   const authorYearCache = new Map();
   for (const c of proseCites) {
     if (c.kind === "numeric") {
-      if (numbers.size > 0 && !numbers.has(c.number)) {
+      if (!numbers.has(c.number)) {
         report(c, `In-text citation ${label(c)} has no matching entry in the reference list.`);
       }
       continue;
     }
     const candidates = c.candidates && c.candidates.length > 0 ? c.candidates : [c.surname];
-    const cacheKey = `${candidates.map((x) => x.toLowerCase()).join("|")}::${c.year}`;
+    const normCandidates = candidates.map((x) => stripDiacritics(x));
+    const cacheKey = `${normCandidates.map((x) => x.toLowerCase()).join("|")}::${c.year}`;
     let matched = authorYearCache.get(cacheKey);
     if (matched === undefined) {
-      const nameRes = candidates.map((cand) => new RegExp(`(?<![\\p{L}])${escapeRegExp(cand)}(?![\\p{L}])`, "iu"));
+      const nameRes = normCandidates.map((cand) => new RegExp(`(?<![\\p{L}])${escapeRegExp(cand)}(?![\\p{L}])`, "iu"));
       const yearRe = new RegExp(`(?<!\\d)${c.year}(?!\\d)`);
-      matched = windows.some((w) => yearRe.test(w.text) && nameRes.some((nr) => nr.test(w.first)));
+      matched = windows.some((w) => yearRe.test(w.text) && nameRes.some((nr) => nr.test(w.firstNorm)));
       authorYearCache.set(cacheKey, matched);
     }
     if (!matched) {
@@ -1275,16 +1551,14 @@ function scanText(text, relName, ext, options = {}) {
     bibRefs: [],
     refLines: [],
     proseCites: [],
-    finalProtected: new WeakSet(),
     hasNociteStar: false,
     hasDocumentClass: false,
     sections: [],
     eqLabels: [],
-    refLines: [],
-    proseCites: [],
   };
 
   let inRefList = false;
+  let refHeadingLevel = 0;
   let inReferences = false;
   let inTexBibEnv = false;
   let inTexQuoteEnv = false;
@@ -1301,7 +1575,7 @@ function scanText(text, relName, ext, options = {}) {
       continue;
     }
 
-    extractPlaceholders(activeLine, relName, lineNo, state.placeholders);
+    extractPlaceholders(activeLine, isTex, relName, lineNo, state.placeholders);
     const prevSecCount = state.sections.length;
     const isHeadingLine = isTex
       ? scanTexStructureLine(activeLine, relName, lineNo, state, activeLines, i)
@@ -1325,20 +1599,27 @@ function scanText(text, relName, ext, options = {}) {
         }
       }
     } else {
+      const hm = activeLine.match(/^(#{1,6})\s+(.+)/);
       if (REF_LIST_HEADING.test(activeLine)) {
         inRefList = true;
         inReferences = true;
+        refHeadingLevel = hm ? hm[1].length : 0;
       } else if (inRefList && REF_LIST_END.test(activeLine)) {
-        inRefList = false;
-        inReferences = false;
-      } else if (isHeadingLine) {
-        const hm = activeLine.match(/^(#{1,3})\s+(.+)/);
-        if (hm) {
-          inReferences = PATTERNS.REFERENCE_HEADING.test(hm[2].trim());
-          if (inReferences) inRefList = true;
+        if (hm && refHeadingLevel > 0 && hm[1].length > refHeadingLevel) {
+          state.refLines.push({ file: relName, text: "" });
+        } else {
+          inRefList = false;
+          inReferences = false;
+          refHeadingLevel = 0;
+        }
+      } else if (isHeadingLine && hm && hm[1].length <= 3) {
+        inReferences = PATTERNS.REFERENCE_HEADING.test(hm[2].trim());
+        if (inReferences) {
+          inRefList = true;
+          refHeadingLevel = hm[1].length;
         }
       }
-      if (inRefList && !REF_LIST_HEADING.test(activeLine)) {
+      if (inRefList && !REF_LIST_HEADING.test(activeLine) && !hm) {
         state.refLines.push({ file: relName, text: activeLine });
       }
     }
@@ -1353,7 +1634,7 @@ function scanText(text, relName, ext, options = {}) {
       if (!isTex) {
         extractPandocCitations(unquotedOverride, relName, lineNo, state);
         if (!isHeadingLine) {
-          extractProseCitations(unquotedOverride, relName, lineNo, state.proseCites, { isTableRow });
+          extractProseCitations(unquotedOverride, relName, lineNo, state.proseCites);
         }
       }
     }
@@ -1995,6 +2276,41 @@ function runSelfTest() {
     "should extract real prose citations while exempting headings, ACA-13 Penelitian Ini/This Study, Likert [1, 5], and quotes"
   );
   assert(r15.refLines.some((r) => r.text.includes("Putra, A.")), "should capture numbered Daftar Pustaka entries");
+
+  // 16. Fase 16 (v1.3.2): single numeric [9] after 'nilai', comma-less (Hantu et al. 2019), bare @hantu, abstract variants, geo/non-author-head/TODO-list guards, \citep{NEEDED_01}, backtick quote safety
+  const r16 = scanText(
+    [
+      "ABSTRAK:",
+      "",
+      "Ringkasan singkat.",
+      "",
+      "## **ABSTRACT**",
+      "",
+      "Short summary.",
+      "",
+      "## Abstract Syntax Tree",
+      "",
+      "Bagian teknis tentang AST tidak boleh dihitung sebagai abstrak.",
+      "",
+      "## Bab I",
+      "Hasil pada nilai [9]. Rujukan (Hantu et al. 2019) dan @hantu serta `\"` tidak menutupi (Ghost, 2021) dan FIXME.",
+      "Lokasi (Malang, 2023), Bali (2022), di Purbalingga (2023), (Dataset MNIST, 2020), dan TODO list serta `--seamless` aman.",
+      "Kontak a@b.id, @sinura/cli, @media, @override, @fig:1, dan akun Twitter @penulis aman.",
+    ].join("\n"),
+    "f16.md",
+    ".md"
+  );
+  assert(r16.abstracts.length === 2, "should count ABSTRAK: and ## **ABSTRACT** while skipping ## Abstract Syntax Tree");
+  assert(r16.proseCites.some((c) => c.kind === "numeric" && c.number === 9), "should catch single [9] after 'nilai'");
+  assert(r16.proseCites.some((c) => c.surname === "Hantu" && c.year === "2019"), "should catch comma-less (Hantu et al. 2019)");
+  assert(r16.proseCites.some((c) => c.surname === "Ghost" && c.year === "2021"), "inline code quote must not blind rest of line");
+  assert(!r16.proseCites.some((c) => ["Malang", "Bali", "Purbalingga", "MNIST"].includes(c.surname)), "should exempt geo places, location context, and non-author heads");
+  assert(r16.citations.length === 1 && r16.citations[0].key === "hantu", "should extract bare @hantu while ignoring emails, @scope/pkg, @media, @override, @fig:1, and social handles");
+  assert(r16.findings.filter((f) => f.rule === "ACA-36").length === 1, "should flag FIXME while exempting TODO list");
+  assert(r16.findings.filter((f) => f.rule === "ACA-24").length === 0, "should exempt inline code --seamless from ACA-24");
+
+  const r16Tex = scanText("Rujukan \\citep{NEEDED_01} dan \\cite{valid2024, NEEDED_02}.\n", "f16.tex", ".tex");
+  assert(r16Tex.placeholders.length === 2, "should track NEEDED_* inside \\citep and multi-key \\cite");
 
   return { status: "ok", tests_passed: passed };
 }

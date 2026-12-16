@@ -1243,3 +1243,201 @@ test("Fase 15: prose parity handles Indonesian/compound names, wrapped refs, num
     assert.equal(res.json.mechanical_findings.filter((f) => f.rule === "ACA-33").length, 0);
   });
 });
+
+test("Fase 16: catches single [9] after 'nilai', table [9], APA-list [9], comma-less (Hantu et al. 2019), and narrative without period", () => {
+  withTempDir((dir) => {
+    // 1. Numbered reference list: 'pada nilai [9].', 'berdasarkan nilai [8, 9].', table '[9]' must all fail while intervals stay exempt
+    const numFp = path.join(dir, "num.md");
+    fs.writeFileSync(
+      numFp,
+      [
+        "Hasil diukur pada nilai [9] dan berdasarkan nilai [8, 9] dengan skala Likert [1, 5], 95% CI [12, 18], usia [18-65], serta nilai [0, 1].",
+        "| Metode | Skor [1-5] |",
+        "| :--- | :--- |",
+        "| Metode A [9] | 4.2 |",
+        "",
+        "## Daftar Pustaka",
+        "",
+        "[1] Putra, A. (2020). Judul.",
+      ].join("\n"),
+      "utf8"
+    );
+    const rNum = runGuard(["check", numFp]);
+    const numFindings = rNum.json.mechanical_findings.filter((f) => f.rule === "ACA-33");
+    assert.equal(numFindings.length, 4, `Expected [9], [8], [9], table [9]; got: ${JSON.stringify(numFindings)}`);
+    assert.ok(numFindings.some((f) => f.line === 1 && f.message.includes("[9]")));
+    assert.ok(numFindings.some((f) => f.line === 1 && f.message.includes("[8]")));
+    assert.ok(numFindings.some((f) => f.line === 4 && f.message.includes("[9]")));
+
+    // 2. APA reference list (unnumbered): ghost numeric [9] must NOT silently leak
+    const apaFp = path.join(dir, "apa.md");
+    fs.writeFileSync(
+      apaFp,
+      [
+        "Hasil pada nilai [9] mengacu pada (Hantu et al. 2019), (Hantu dkk. 2020), (Fiktif 2021), (Ghost & Phantom 2022), (Putra, 2020, 2024), (Muller, 2024), dan menurut Bayangan et al (2023).",
+        "Frasa non-sitasi (Analisis Data Primer 2024) dan (Kurikulum Merdeka 2022) harus diabaikan.",
+        "",
+        "## **Daftar Pustaka**",
+        "",
+        "### Sumber Jurnal",
+        "",
+        "Putra, A. (2020). Judul Satu.",
+        "Müller, H. (2024). Accent Matching Test.",
+      ].join("\n"),
+      "utf8"
+    );
+    const rApa = runGuard(["check", apaFp]);
+    const apaFindings = rApa.json.mechanical_findings.filter((f) => f.rule === "ACA-33");
+    const msgs = apaFindings.map((f) => f.message);
+    assert.ok(msgs.some((m) => m.includes("[9]")), "Numeric [9] must not leak under APA reference list");
+    assert.ok(msgs.some((m) => m.includes("Hantu (2019)")), "Comma-less (Hantu et al. 2019) must be caught");
+    assert.ok(msgs.some((m) => m.includes("Hantu (2020)")), "Comma-less (Hantu dkk. 2020) must be caught");
+    assert.ok(msgs.some((m) => m.includes("Fiktif (2021)")), "Comma-less (Fiktif 2021) must be caught");
+    assert.ok(msgs.some((m) => m.includes("Ghost (2022)")), "Comma-less (Ghost & Phantom 2022) must be caught");
+    assert.ok(msgs.some((m) => m.includes("Putra (2024)")), "Second missing year in (Putra, 2020, 2024) must be caught");
+    assert.ok(msgs.some((m) => m.includes("Bayangan (2023)")), "Narrative 'et al (2023)' without period must be caught");
+    assert.ok(!msgs.some((m) => m.includes("Putra (2020)")), "Valid Putra (2020) under ### Sumber Jurnal must match");
+    assert.ok(!msgs.some((m) => m.includes("Muller (2024)")), "ASCII Muller (2024) must match Müller, H. (2024)");
+    assert.ok(!msgs.some((m) => m.includes("Primer") || m.includes("Merdeka")), "Multi-word non-citation titles must stay exempt");
+  });
+});
+
+test("Fase 16: extracts bare Pandoc @hantu and @NEEDED_01 while exempting emails, scoped pkgs, crossrefs, decorators, CSS, and social handles", () => {
+  withTempDir((dir) => {
+    const bib = "@article{valid2024, title={T}, author={A}, year={2024}}\n";
+    fs.writeFileSync(path.join(dir, "refs.bib"), bib, "utf8");
+    const fp = path.join(dir, "pandoc-bare.md");
+    fs.writeFileSync(
+      fp,
+      [
+        "Menurut @valid2024 dan [-@valid2024], hasil konsisten dengan @hantu serta @NEEDED_01.",
+        "Kontak user@univ.ac.id, paket @sinura/cli, link [@sinura/cli](https://npmjs.com), domain @univ.ac.id.",
+        "Cross-ref @fig-alur dan @tbl:1 serta kode `@ghost` dan math `$x @ y$` aman.",
+        "Teknis @media, @keyframes, @override, @Component(app), @param, @article, gambar @2x, latensi @100ms aman.",
+        "Ikuti akun Twitter @hantu_real atau Instagram @penulis_resmi untuk pembaruan.",
+      ].join("\n"),
+      "utf8"
+    );
+    const res = runGuard(["check", fp]);
+    const aca33 = res.json.mechanical_findings.filter((f) => f.rule === "ACA-33");
+    assert.equal(aca33.length, 1, `Expected only missing @hantu; got: ${JSON.stringify(aca33)}`);
+    assert.ok(aca33[0].message.includes('"hantu"'));
+    assert.equal(aca33[0].severity, "error");
+    assert.ok(res.json.open_placeholders.some((p) => p.token === "@NEEDED_01"));
+
+    // Must remain protected under --final --ignore-rule ACA-33
+    const rFinal = runGuard(["check", fp, "--final", "--ignore-rule", "ACA-33"]);
+    assert.equal(rFinal.status, 1);
+    assert.equal(rFinal.json.mechanical_findings.filter((f) => f.rule === "ACA-33").length, 1);
+  });
+});
+
+test("Fase 16: detects ABSTRAK:, ## **ABSTRAK**, #### Abstract:, inline Abstrak: ..., bilingual pairs, and ignores ToC & ## Abstract Syntax Tree", () => {
+  withTempDir((dir) => {
+    const fp = path.join(dir, "abstract-variants.md");
+    fs.writeFileSync(
+      fp,
+      [
+        "Abstrak .................. iii",
+        "Abstrak: 4",
+        "",
+        "ABSTRAK:",
+        "",
+        "Abstrak pertama bercolon.",
+        "",
+        "ABSTRACT:",
+        "",
+        "Second bilingual colon abstract.",
+        "",
+        "## **ABSTRAK**",
+        "",
+        "Abstrak heading bold.",
+        "",
+        "#### Abstract:",
+        "",
+        "H4 abstract text.",
+        "",
+        "Abstrak: Teks inline abstrak singkat.",
+        "",
+        "**Abstrak:** Teks bold inline",
+        "dengan baris lanjutan.",
+        "",
+        "## Abstract Syntax Tree",
+        "",
+        "Bagian teknis bukan abstrak.",
+      ].join("\n"),
+      "utf8"
+    );
+    const res = runGuard(["check", fp]);
+    assert.equal(res.json.abstracts.length, 6, `Expected 6 abstracts; got: ${JSON.stringify(res.json.abstracts)}`);
+    assert.deepEqual(
+      res.json.abstracts.map((a) => a.words),
+      [3, 4, 3, 3, 4, 6]
+    );
+  });
+});
+
+test("Fase 16: eliminates location/non-author-head/TODO-list/inline-code false positives and catches FIXME, [INSERT], \\citep{NEEDED_01}, and backtick quote traps", () => {
+  withTempDir((dir) => {
+    const cleanFp = path.join(dir, "clean-guards.md");
+    fs.writeFileSync(
+      cleanFp,
+      [
+        "## Bab I",
+        "Survei di (Malang, 2023), Bali (2022), di Purbalingga (2023), held in Surabaya (2024), (Kota Malang, 2023), (Jawa Barat, 2023), (Dataset MNIST, 2020), (Model ResNet, 2021), (This Study, 2026), dan Dataset MNIST (2020).",
+        "Pengembangan TODO list, TODO-list, TODO app, TODO item, dan tautan https://example.com/TODO menggunakan opsi `--seamless` dan format `a — b`.",
+        "",
+        "## **Daftar Pustaka**",
+        "",
+        "Oleh karena itu, entri satu tidak boleh memicu prose-lint.",
+        "",
+        "Oleh karena itu, entri dua tidak boleh memicu prose-lint.",
+      ].join("\n"),
+      "utf8"
+    );
+    const rClean = runGuard(["check", cleanFp, "--final", "--prose-lint"]);
+    assert.equal(rClean.status, 0, `Unexpected findings: ${JSON.stringify(rClean.json.mechanical_findings)}`);
+    assert.equal(rClean.json.mechanical_findings_count, 0);
+
+    // Real citations with 'dalam'/'in' and real placeholders/traps must still be caught
+    const trapFp = path.join(dir, "traps.md");
+    fs.writeFileSync(
+      trapFp,
+      [
+        "Gunakan karakter `\"` dan layar 15\" untuk menguji hasil dalam Putra (2020) dan in Smith (2021) serta (Flores et al., 2020).",
+        "Aplikasi TODO list masih memiliki TODO isi, FIXME, [INSERT DATA], [ISI TABEL], [BELUM DIISI], dan [???].",
+        "",
+        "## Daftar Pustaka",
+        "",
+        "Putra, A. (2020). Judul.",
+      ].join("\n"),
+      "utf8"
+    );
+    const rTrap = runGuard(["check", trapFp]);
+    const aca33 = rTrap.json.mechanical_findings.filter((f) => f.rule === "ACA-33");
+    assert.ok(aca33.some((f) => f.message.includes("Smith (2021)")), "English 'in Smith (2021)' must still be checked");
+    assert.ok(aca33.some((f) => f.message.includes("Flores (2020)")), "Real surname Flores must not be blocked by geo list");
+    assert.ok(!aca33.some((f) => f.message.includes("Putra (2020)")), "Matched Putra (2020) should pass");
+    const aca36 = rTrap.json.mechanical_findings.filter((f) => f.rule === "ACA-36");
+    assert.ok(aca36.length >= 4, `Expected TODO/FIXME/[INSERT]/[???] findings; got: ${JSON.stringify(aca36)}`);
+
+    // LaTeX: \citep{NEEDED_01}, \cite{valid, NEEDED_02}, \texttt{foo---bar}, and braced " inside .bib
+    const texDir = path.join(dir, "texcase");
+    fs.mkdirSync(texDir);
+    fs.writeFileSync(
+      path.join(texDir, "refs.bib"),
+      "@article{inch2024, author={A}, title={A 15\" Display Study}, year={2024}}\n@article{after2024, author={B}, title={Follow-Up}, year={2024}}\n",
+      "utf8"
+    );
+    const texFp = path.join(texDir, "main.tex");
+    fs.writeFileSync(
+      texFp,
+      "\\documentclass{article}\n\\begin{document}\nLihat \\cite{inch2024, after2024}, \\texttt{foo---bar}, \\citep{NEEDED_01}, dan \\cite{inch2024, NEEDED_02}.\n\\bibliography{refs}\n\\end{document}\n",
+      "utf8"
+    );
+    const rTex = runGuard(["check", texFp, "--final"]);
+    assert.equal(rTex.status, 1, "--final must fail when \\citep{NEEDED_01} or multi-key NEEDED_02 remains");
+    assert.equal(rTex.json.mechanical_findings_count, 0, `Both bib entries & \\texttt{foo---bar} must pass cleanly: ${JSON.stringify(rTex.json.mechanical_findings)}`);
+    assert.equal(rTex.json.open_placeholders_count, 2);
+  });
+});
