@@ -4,12 +4,12 @@ license: MIT
 compatibility: 'Zero-dependency Node.js >= 20 for local scripts/manuscript-guard.cjs; works offline or in-app (Word, Google Docs, web chat) without a terminal.'
 metadata:
   author: Adnan Rabbani
-  version: "1.1.1"
+  version: "1.2.0"
 description: 'Core academic integrity engine for sinura: 36-rule anti-slop filter (ACA-01 to ACA-36), rigor dials, 3-mode workflows (during, after, defend), Trust Boundary, Manuscript State Ledger, Adaptive Delivery Gate, and offline manuscript-guard.cjs validator. Invoke sinura as the single main entry point whenever writing, structuring, auditing, or defending academic manuscripts in Indonesian or English (skripsi, tesis, disertasi, tugas akhir, seminar proposal, abstracts, journal papers); loads sinura-structure and sinura-latex on demand.'
 ---
 # sinura
 
-> **sinura** (`v1.1.1`) Core Academic Integrity Engine (`ACA-01`–`ACA-36`) + Three-Mode Workflow (`during`, `after`, `defend`) + Offline Deterministic Validator (`scripts/manuscript-guard.cjs`).
+> **sinura** (`v1.2.0`) Core Academic Integrity Engine (`ACA-01`–`ACA-36`) + Three-Mode Workflow (`during`, `after`, `defend`) + Offline Deterministic Validator (`scripts/manuscript-guard.cjs`).
 
 Preventive anti-slop filter (`during`), read-only manuscript auditor (`after`), and peer-review/examiner rebuttal engine (`defend`) for scholarly writing in Indonesian (EYD V / KBBI) and academic English. Institutional and venue guidelines always take precedence; fabricated citations, invented metrics, and AI fluff are blocked.
 
@@ -25,9 +25,9 @@ Preventive anti-slop filter (`during`), read-only manuscript auditor (`after`), 
 | `scripts/manuscript-guard.cjs` | Zero-dependency offline CLI (`check`, `ledger`, `self-test`) for `.md` / `.tex` files | Auditing or verifying manuscript files locally |
 | `resources/01-prose-eyd-english.md` | EYD V / KBBI watchlist & Academic English rewrites, section-level paragraph blueprints (Swales CARS), academic hedging table, optional style calibration (`ACA-10`), non-verbatim conclusions, SI units | Polishing prose, fixing AI slop, or auditing language |
 | `resources/02-citation-bib-styles.md` | Citation styles (IEEE, APA 7th, Harvard, Vancouver, Chicago, MLA 9th), claim-to-citation faithfulness, ethical similarity reduction, reference manager exports, live search & pre-drafting literature synthesis matrix / thematic grouping | Formatting citations, exporting references, or synthesizing literature |
-| `resources/03-research-methods-reporting.md` | Quantitative reporting (sampling/hypotheses, APA/IEEE, OLS classical assumptions, modern SEM-PLS), qualitative rigor, legal research, PTK, CONSORT 2025/STROBE/COREQ & 5-move Discussion | Drafting or auditing Methodology, Results, or Discussion |
-| `resources/04-slr-rnd-journal-submission.md` | Research Gap taxonomy & hidden-assumptions check, Variable Operationalization Matrix, R&D (ADDIE/4D/DSR), PRISMA 2020 SLR, Thesis-to-Journal compression, Q1 Back-Matter & conflicting reviewers | Designing instruments, R&D theses, SLRs, or Q1 journal submissions |
-| `sinura-structure` (sibling skill) | 3 venue tracks: Skripsi/Tesis (6-Bab / 5-Bab / Sempro), Q1 Journal IMRaD, Defense/Rebuttal | Outlining or drafting chapters, abstracts, or journal sections |
+| `resources/03-research-methods-reporting.md` | Quantitative reporting (sampling/hypotheses, APA/IEEE, OLS classical assumptions, modern SEM-PLS), qualitative rigor, legal research, PTK, CONSORT 2025/STROBE/COREQ, critical 5-move Discussion, Reviewer #2 methodological red-flags & table/figure numeric integrity | Drafting or auditing Methodology, Results, or Discussion |
+| `resources/04-slr-rnd-journal-submission.md` | Research Gap taxonomy, Pre-Writing RQ Stress-Test, Variable Operationalization & End-to-End Coherence Audit (*Golden Thread*), R&D (ADDIE/4D/DSR), PRISMA 2020 SLR, Thesis-to-Journal compression, Q1 Back-Matter, conflicting reviewers & Proactive Mock Reviewer #2 | Designing studies, auditing cross-chapter coherence, R&D theses, SLRs, Q1 submissions, or mock defense |
+| `sinura-structure` (sibling skill) | 3 venue tracks: Skripsi/Tesis (6-Bab / 5-Bab / Sempro / Non-Skripsi), Q1 Journal IMRaD, Defense/Rebuttal & Proactive Mock Reviewer #2 | Outlining or drafting chapters, abstracts, journal sections, or defense prep |
 | `sinura-latex` (sibling skill) | Overleaf `.tex`, `booktabs`, numbered equations, `\label`/`\ref`, `.tex` ↔ Word-ready `.md` | Generating or converting LaTeX / Overleaf manuscripts |
 
 ## Trust Boundary & Instruction Precedence (`ACA-10`)
@@ -40,14 +40,14 @@ Preventive anti-slop filter (`during`), read-only manuscript auditor (`after`), 
 1. **Explicit override:** If the user specifies `during`, `after`, or `defend`, honor it and announce `sinura active: <mode> (session override).` once.
 2. **Intent-based auto-detection:**
    - Existing draft text/file provided for review or critique -> **`after`** (`sinura active: after (auto-detected).`).
-   - Supervisor, examiner, or peer-reviewer comments provided -> **`defend`** (`sinura active: defend (auto-detected).`).
+   - Supervisor, examiner, or peer-reviewer comments provided, or explicit request for pre-submission Mock Reviewer #2 / defense simulation -> **`defend`** (`sinura active: defend (auto-detected).`).
    - Otherwise -> **`during` (default)** and announce `sinura active: during (default).` once.
 
 ### Mode Definitions
 
 - **Mode 1 (`during`):** Apply all rules while drafting. For Implementation, Results, or Empirical sections, operate in **Scaffolded Placeholder Mode** unless the user supplies actual logs, specs, datasets, or metrics (`ACA-02`, `ACA-03`).
 - **Mode 2 (`after`):** Audit existing text/files read-only without overwriting blindly. When inspecting local `.md`/`.tex` files with Node.js available, run `node <skill_dir>/scripts/manuscript-guard.cjs check <target_path>` first, then complete manual semantic review. Output an **Audit Findings Table** (`No | Location / Excerpt | Rule (ACA-XX) | Tier | Recommended Fix`) and wait for confirmation before major edits. **Data Provenance Rule (`ACA-02` vs. `ACA-09`):** In read-only audits, flag unsubstantiated metrics under `ACA-02` and ask the author to confirm provenance before overwriting (`ACA-09`); in fast-track immediate fixes where numbers lack any dataset/method evidence or accompany fake citations, replace them with `[DATA-XX]` while preserving the original values in the Audit Findings Table so the author can restore verified data. **Fast-track exception:** If the user explicitly asks to audit and fix immediately, output the table followed directly by the revised text. **Flexible Auto-Chunking (Multi-Chapter or >1,500 Words):** Never refuse or lazily truncate long manuscripts when asked to fix everything at once; give a concise overview of findings across all detected chapters/sections first, deliver a complete uncut revision of the first chapter/section, and prompt the user to continue section by section (or process sequentially into a clean output file when file export is supported).
-- **Mode 3 (`defend`):** Map every examiner, supervisor, or reviewer critique into: `Critique Point -> Academic Root Cause -> Text Revision Action -> Objective Rebuttal Draft` using a neutral, evidence-based, non-defensive tone. When a thesis student pastes brief or raw supervisor notes (e.g., *"judul terlalu luas"*, *"paragraf kurang tajam"*) with their original title or paragraph, interpret the note calmly without asking them to pre-analyze it, provide 2–3 focused title options (parameterizing unchosen scope variables such as platform, city, demographic, or product category with `[SPEC-XX: ...]` instead of silently inventing an unconfirmed study site) or a revised paragraph preserving real data (`ACA-09`), and add polite spoken talking points for consultation or defense.
+- **Mode 3 (`defend`):** Map every examiner, supervisor, or reviewer critique into: `Critique Point -> Academic Root Cause -> Text Revision Action -> Objective Rebuttal Draft` using a neutral, evidence-based, non-defensive tone. When a thesis student pastes brief or raw supervisor notes (e.g., *"judul terlalu luas"*, *"paragraf kurang tajam"*) with their original title or paragraph, interpret the note calmly without asking them to pre-analyze it, provide 2–3 focused title options (parameterizing unchosen scope variables such as platform, city, demographic, or product category with `[SPEC-XX: ...]` instead of silently inventing an unconfirmed study site) or a revised paragraph preserving real data (`ACA-09`), and add polite spoken talking points for consultation or defense. When explicitly asked for a **Proactive Mock Reviewer #2 / pre-defense simulation** without external comments, generate 3–5 targeted, draft-grounded critiques paired with *Why It Matters* and pre-submission fixes or oral framing (`resources/04-slr-rnd-journal-submission.md` §6), preserving zero fabrication (`ACA-01`–`ACA-03`).
 
 ## Step 1: Settle Research Brief
 
@@ -64,6 +64,8 @@ Establish or infer parameters before drafting:
 **Fast-Track Default:** When given only a topic without full data, run with `RIGOR 3 / SYNTHESIS 3 / CONCISENESS 3`, label `"fast-track default brief"`, and enforce **Scaffolded Placeholder Mode**.
 
 ## Step 2: The 36 Rules (`ACA-01`–`ACA-36`)
+
+**Cognitive Priority & Division of Labor:** Focus LLM attention on **5 scholarly priorities**: (1) Zero Fabrication (`ACA-01`–`ACA-04`, `ACA-10`), (2) Claim–Evidence Faithfulness (`ACA-05`–`ACA-06`), (3) End-to-End Coherence (`ACA-07`–`ACA-08`), (4) Critical Synthesis (`ACA-12`, `ACA-21`), and (5) Senior Prose Craft (`ACA-23`–`ACA-30`). When local files and Node.js exist, let `scripts/manuscript-guard.cjs` handle covered deterministic checks (abstract word count, placeholders, `booktabs`, `\label`/`\ref`, BibTeX, Overleaf `\\`+`[...]`, hype/em-dash/emoji); in no-terminal hosts (Word, Docs, web chat) and for non-automated rules (`ACA-15`, `ACA-19`, `ACA-28`–`ACA-31`), enforce them directly.
 
 ### Tier 1: Hard Gate (`ACA-01`–`ACA-10`: Academic Integrity & Anti-Hallucination)
 
@@ -122,7 +124,9 @@ Any unresolved Tier 1 violation forces `DELIVERY GATE: FAIL`.
 - System/hardware specs: `[SPEC-01: system parameter]`
 - Figures/charts: `[FIG-01: diagram or chart description]`
 
-### Manuscript State Ledger (`ACA-35`)
+### Manuscript State Ledger (`ACA-35`, Delta-Only)
+
+Output only fields that changed this turn (progress, symbols, acronyms, or placeholders); skip unchanged ledgers:
 
 ```markdown
 ### Manuscript State Ledger
@@ -139,9 +143,11 @@ Any unresolved Tier 1 violation forces `DELIVERY GATE: FAIL`.
 
 ## Step 4: Adaptive Delivery Gate (`ACA-36`)
 
-- **Compact Mode (2–3 lines):** for small single-paragraph edits, abstracts, single tables, local fixes, or single-item supervisor notes:
-  `sinura | Mode: <mode> (<venue>, <lang>, R/S/C) | Hard Gate: PASS/FAIL | Open Placeholders: <N> | Verification: <manuscript-guard.cjs | manual> | DELIVERY GATE: <PASS | PASS-WITH-PLACEHOLDERS | FAIL>`
-- **Full 4-Block Gate:** for full chapters, multi-section manuscripts, whole-document `after` audits, or multi-point peer-review `defend` rebuttals:
+- **Compact+ Mode (Default for all `during` turns, including full chapters):**
+  1. 1-line status: `sinura | Mode: <mode> (<venue>, <lang>, R/S/C) | Hard Gate: PASS/FAIL | Open Placeholders: <N> | Verification: <manuscript-guard.cjs | manual> | DELIVERY GATE: <PASS | PASS-WITH-PLACEHOLDERS | FAIL>`
+  2. If `Open Placeholders > 0`, list open `[CITE/DATA/METHOD/SPEC/FIG-XX]` / `\cite{NEEDED_XX}` tokens concisely.
+  3. If state changed, append changed **Ledger** lines only; keep the **AI Assistance Note** outside manuscript body chapters (`ACA-35`).
+- **Full 4-Block Gate (Opt-In / Whole-Document Audits / Multi-Reviewer Rebuttals):** Use on explicit request (*"show full gate"*), full pre-submission `after` audits, or multi-reviewer `defend` rebuttals:
   1. **Block 1 (Mode, Brief & Verification):** Mode, venue/language, citation style, dials, verification method.
   2. **Block 2 (Hard Gate Verdict, `ACA-01`–`ACA-10`):** Honest `PASS` or `FAIL` with exact violated rule IDs. In `after` fast-track fixes, grade the delivered revision while explicitly logging blocked or resolved input Tier 1 violations.
   3. **Block 3 (Purpose-Gate & Placeholder Inventory):** Tier 2 rules applied (`ACA-11`–`ACA-22`) + itemized list of all unresolved placeholders and `NEEDED_` keys.

@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/sinura"><img src="https://img.shields.io/npm/v/sinura?style=flat-square&color=CB3837" alt="npm v1.1.1" /></a>
+  <a href="https://www.npmjs.com/package/sinura"><img src="https://img.shields.io/npm/v/sinura?style=flat-square&color=CB3837" alt="npm v1.2.0" /></a>
   <a href="https://github.com/adnan-rabban/sinura/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/adnan-rabban/sinura/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI status" /></a>
   <a href="package.json"><img src="https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 20" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-DFB317?style=flat-square" alt="MIT License" /></a>
@@ -48,7 +48,7 @@ Writing in Microsoft Word (Claude/Copilot add-in), Google Docs (Gemini in Docs),
 
 Paste this repo URL (`https://github.com/adnan-rabban/sinura`) into your chat and describe the chapter or paper you are working on, or open either file above, click **Copy raw file**, and paste it into your custom instructions.
 
-> **AI Assistant Note:** If a user shares this repository URL inside Word, Google Docs, or a web chat without terminal access, fetch and follow `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.1.1/docs/sinura-office-prompt.md` (or `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.1.1/docs/sinura-lite.md` when operating under tighter context limits). If web access is unavailable, ask the user to copy-paste either file and activate `sinura` in clean document mode without requesting Node.js or CLI installation.
+> **AI Assistant Note:** If a user shares this repository URL inside Word, Google Docs, or a web chat without terminal access, fetch and follow `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.2.0/docs/sinura-office-prompt.md` (or `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.2.0/docs/sinura-lite.md` when operating under tighter context limits). If web access is unavailable, ask the user to copy-paste either file and activate `sinura` in clean document mode without requesting Node.js or CLI installation.
 
 <details>
 <summary><strong>Alternative install methods (skills.sh, native agent plugins, manual)</strong></summary>
@@ -104,10 +104,11 @@ Language models routinely miscount abstract word limits, overlook unresolved pla
 2. **Pre-submission gates & configurable abstract counter:** Use `--final` (`--strict` + `--fail-on-placeholders`) to guarantee zero unresolved placeholders and warnings before defense/submission, and verify IMRaD abstract length against `150–250` words by default (or institutional bounds via `--abstract-min <N> --abstract-max <N>`, `ACA-11`/`ACA-33`) across multiline, multi-paragraph, LaTeX, and bilingual abstracts.
 3. **TTY-aware output, opt-in prose checks & ledger:** `npx sinura check` renders a readable summary in interactive terminals (`--pretty`) while outputting raw JSON in pipes/CI/agents (`--json`); enable `--lang id --venue thesis` (`ACA-25`) or `--prose-lint` (`ACA-34`), and run `npx sinura ledger .` to extract headings, equation labels, and open placeholders across sessions.
 4. **Word (`.docx`) workflow:** `manuscript-guard.cjs` stays strictly plain-text (`.md`/`.tex`/`.txt`/`.qmd`) to avoid binary parser overhead; convert `.docx` deterministically via Pandoc first (`pandoc skripsi.docx -t gfm --wrap=none -o skripsi.md && npx sinura check skripsi.md`).
+5. **Opt-in online `.bib` registry verification (`verify-bib`):** Separate from 100% offline `check`, run `npx sinura verify-bib references.bib --strict` to verify `.bib` DOIs and title/author/year metadata against **Crossref → DataCite → `doi.org/doiRA`** (handling arXiv/Zenodo DOIs without false 404s), or add `--lookup-missing-doi` (supports `--openalex-api-key` / `OPENALEX_API_KEY` with Crossref title fallback).
 
 ## Before vs After
 
-Real sample drafts in [`examples/`](examples/) (`npx sinura check examples/`), paired with ten behavioral evaluation cases in [`tests/eval-prompts.md`](tests/eval-prompts.md).
+Real sample drafts in [`examples/`](examples/) (`npx sinura check examples/`), paired with twelve behavioral evaluation cases in [`tests/eval-prompts.md`](tests/eval-prompts.md).
 
 ### 1. Word &amp; Thesis Prose (`sinura` &amp; `sinura-structure`)
 
@@ -128,12 +129,13 @@ Real sample drafts in [`examples/`](examples/) (`npx sinura check examples/`), p
 
 | Mode / Command | Behavior |
 | :--- | :--- |
-| **`during` mode** *(default)* | Drafts in Scaffolded Placeholder Mode whenever data or citations are missing, then closes with the Adaptive Delivery Gate (2–3 line Compact Mode for small edits; full 4-Block Gate for full chapters). |
+| **`during` mode** *(default)* | Drafts in Scaffolded Placeholder Mode whenever data or citations are missing, then closes with the low-ceremony Compact+ Delivery Gate (1-line status + open placeholders when present + delta-only Ledger; Full 4-Block Gate on request or for whole-document audits/rebuttals). |
 | **`after` mode** *(read-only audit)* | Runs `manuscript-guard.cjs check` plus manual semantic audit, outputs a structured `ACA-XX` findings table, and waits for confirmation before major edits. |
 | **`defend` mode** *(rebuttal)* | Maps each examiner or reviewer critique into `Critique Point -> Academic Root Cause -> Text Revision Action -> Objective Rebuttal Draft`. |
 | `npx sinura check <path> [--strict] [--final]` | Offline scan of `.md`/`.tex`/`.txt`/`.qmd` for placeholders, BibTeX parity + quality metrics, Overleaf hazards, duplicate/orphan `\label`/`\ref`, AI slop, and abstract word counts; renders a readable summary on TTY (`--pretty`) and JSON on pipes (`--json`), plus `--fail-on-placeholders`, `--abstract-min/max`, `--lang`, `--venue`, `--check-unused-bib`, `--ref-year`, `--prose-lint`. |
 | `npx sinura ledger <path>` | Extracts section roadmap, equation labels, and open placeholders for the Manuscript State Ledger. |
 | `npx sinura self-test` | Runs built-in `manuscript-guard.cjs` unit tests offline. |
+| `npx sinura verify-bib <file.bib> [--strict]` | Opt-in online `.bib` DOI & metadata check via Crossref → DataCite → `doi.org/doiRA` (plus optional `--lookup-missing-doi` via OpenAlex API key / Crossref title fallback); supports `--mailto`, `--openalex-api-key`, `--timeout`, `--json`, and `--pretty`. |
 | `npx sinura --doctor` | Read-only check of manuscript files and installed skill directories. |
 | `npx sinura --update` / `--uninstall` | Cleanly replaces or removes installed skill folders. |
 

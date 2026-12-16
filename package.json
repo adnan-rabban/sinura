@@ -1,6 +1,6 @@
 {
   "name": "sinura",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Modular academic integrity skills (sinura, sinura-structure, sinura-latex) with offline manuscript-guard validator for AI coding agents.",
   "type": "module",
   "license": "MIT",
@@ -55,7 +55,8 @@
   "scripts": {
     "validate": "node tests/validate-skills.mjs",
     "test:guard": "node cli/index.mjs self-test && node --test tests/guard.test.mjs",
+    "test:verify-bib": "node --test tests/verify-bib.test.mjs",
     "test:cli": "node --test tests/cli.test.mjs && node cli/index.mjs --help",
-    "test": "npm run validate && npm run test:guard && npm run test:cli"
+    "test": "npm run validate && npm run test:guard && npm run test:verify-bib && npm run test:cli"
   }
 }

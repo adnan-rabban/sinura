@@ -2,11 +2,33 @@
 
 All notable changes to `sinura` are documented in this file.
 
+## [1.2.0] - 2026-12-16
+
+### Added
+- **Scientific reasoning depth (`resources/03-research-methods-reporting.md`, `resources/04-slr-rnd-journal-submission.md`, `skills/sinura-structure/SKILL.md`):**
+  - Added a 4-gate paradigm-aware **Pre-Writing RQ & Research Design Stress-Test** (analytical tension respecting qualitative/doctrinal paradigms under `ACA-22`, causal–design alignment, observability, and gap defensibility).
+  - Added a venue-agnostic **End-to-End Coherence Audit (*Golden Thread Matrix*)** for multi-chapter `after` audits flagging `BROKEN_CHAIN` links (`ACA-07`, `ACA-08`, `ACA-21`) across 5-Bab, 6-Bab, non-thesis, and IMRaD layouts.
+  - Expanded `resources/03` §3 with **Senior Critical Discussion Checks** covering statistical vs. practical significance, null results & failure analysis, and structural literature contradiction synthesis, backed by `Eval 11` in `tests/eval-prompts.md`.
+- **Reviewer #2 validity traps, numeric integrity & proactive defense (`resources/03-research-methods-reporting.md` §5–§6, `resources/04-slr-rnd-journal-submission.md` §6, `skills/sinura-structure/SKILL.md`, `skills/sinura/SKILL.md`):**
+  - Added a 4-paradigm **Methodological Red-Flag Audit Checklist** (ML data leakage/seed variance, Survey/Social CMB prioritizing procedural remedies + Kock Full Collinearity VIF/CFA Marker over standalone Harman's test, Qualitative paradigm-fit sample adequacy covering *data saturation* and *Information Power*, and Experimental/Clinical validity traps).
+  - Added **Table, Figure & Cross-Section Numeric Integrity** checks (self-contained units/footnotes, no false precision, honest visual scaling, and 1-to-1 cross-section `N`/metric parity).
+  - Added opt-in **Proactive Mock Reviewer #2 / Pre-Defense Simulator** under `defend` mode (with updated mode auto-detection in `skills/sinura/SKILL.md`), backed by `Eval 12` in `tests/eval-prompts.md`.
+- **Opt-in zero-dependency `.bib` registry verification (`skills/sinura/scripts/verify-bib.cjs`, `cli/index.mjs`, `SECURITY.md`):**
+  - Added `npx sinura verify-bib <file.bib>` using Node.js >= 20 built-in `fetch()` (strictly separate from 100% offline `manuscript-guard.cjs check`).
+  - Implemented 3-stage DOI resolution (**Crossref → DataCite → `doi.org/doiRA`**) to prevent false `DOI_NOT_FOUND` on arXiv/Zenodo/DataCite and other-RA DOIs, classifying entries as `VERIFIED`, `VERIFIED_OTHER_RA`, `METADATA_MISMATCH`, `DOI_NOT_FOUND`, `INVALID_DOI_FORMAT`, `UNVERIFIED_NO_DOI`, `SUGGESTED_MATCH`, `SKIPPED_PLACEHOLDER`, `RATE_LIMITED`, or `NETWORK_ERROR`.
+  - Added `--lookup-missing-doi` supporting `--openalex-api-key` / `OPENALEX_API_KEY` (aligned with OpenAlex 2026 API key policy) plus automatic Crossref bibliographic title fallback, SSRF/allowlist/redirect/response-size guards, LaTeX accent & Indonesian single-name normalization, TTY-aware `--pretty`/`--json` output, and offline mock-transport tests (`tests/verify-bib.test.mjs`).
+  - Updated `SECURITY.md` to document the explicit opt-in network scope boundary and host allowlist.
+
+### Changed
+- **Reduced LLM instruction overload (`skills/sinura/SKILL.md`):** Made **Compact+ Mode** (1-line status + itemized open placeholders only when `N > 0` + delta-only **Manuscript State Ledger**) the default closing across `during` turns (including full chapters), reserving the **Full 4-Block Gate** for explicit requests, whole-document pre-submission `after` audits, and multi-reviewer `defend` rebuttals.
+- **Explicit LLM vs. `manuscript-guard.cjs` division of labor (`skills/sinura/SKILL.md`):** Prioritized 5 high-leverage scholarly principles (Zero Fabrication, Claim–Evidence Faithfulness, End-to-End Coherence, Critical Synthesis, Senior Prose Craft) while delegating covered mechanical checks to `manuscript-guard.cjs` in terminal environments and retaining direct LLM enforcement in no-terminal Word/Google Docs/web-chat sessions.
+
 ## [1.1.1] - 2026-12-14
 
 ### Fixed
 - Quoted `compatibility` and `description` YAML frontmatter scalars with single quotes across `skills/sinura/SKILL.md`, `skills/sinura-structure/SKILL.md`, and `skills/sinura-latex/SKILL.md` so strict YAML 1.2 parsers (`npx skills add`, Claude Code, Codex) no longer reject unquoted `: ` sequences as nested mappings while preserving LaTeX macros literally.
 - Added strict YAML frontmatter scalar validation (`validateYamlScalar`) in `tests/validate-skills.mjs` to catch unquoted `: `, inline `#`, unbalanced quotes, and invalid double-quoted escapes in CI.
+
 ## [1.1.0] - 2026-12-14
 
 ### Added

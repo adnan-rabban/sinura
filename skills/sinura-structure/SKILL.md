@@ -4,17 +4,18 @@ license: MIT
 compatibility: 'Companion to sinura core (ACA-01 to ACA-36); works with any Markdown, Word, Google Docs, or LaTeX workflow.'
 metadata:
   author: Adnan Rabbani
-  version: "1.1.1"
+  version: "1.2.0"
 description: 'Multi-venue manuscript architecture companion for sinura covering 3 distinct tracks: Indonesian Thesis/Skripsi/Tesis/Disertasi (6-chapter default for engineering/CS, 5-chapter default for other disciplines, Seminar Proposal, R&D ADDIE/4D/DSR, Variable Operationalization Matrix, abstrak), International Q1 Journal Papers (IMRaD, PRISMA 2020 SLR, Thesis-to-Journal compression, Highlights, Cover Letter, Back-Matter Declarations), and Defense/Sidang & Complex Peer-Review Rebuttals (revisi dosen pembimbing, conflicting reviewers). Use when outlining or drafting chapters, abstracts, SLRs, or journal submissions. Load with the sinura core.'
 ---
 # sinura-structure
 
-> Part of **sinura** (`v1.1.1`). Structural & Venue Mapping Companion for `sinura`.
+> Part of **sinura** (`v1.2.0`). Structural & Venue Mapping Companion for `sinura`.
 
 ## How to use this skill
 
 - **Prerequisite Handshake:** Load together with sibling skill `sinura` (`../sinura/SKILL.md`) first for all 36 rules (`ACA-01`–`ACA-36`), modes (`during`/`after`/`defend`), Trust Boundary (`ACA-10`), Delivery Gate, and `scripts/manuscript-guard.cjs`. This skill provides concrete structural blueprints across **3 academic tracks** without duplicating or renumbering core rules.
 - **Standalone Fallback:** If `../sinura/SKILL.md` is not available in context, still obey institutional/venue guidelines first (`ACA-11`) and strictly enforce zero fabrication: never invent citations, metrics, specs, or procedures (use `[CITE-XX]`, `[DATA-XX]`, `[SPEC-XX]`, `[METHOD-XX]`).
+- **Pre-Writing & Cross-Chapter Coherence Pointers:** For new Track A/B topics or titles, run the 4-gate **Pre-Writing RQ & Design Stress-Test** before drafting; for multi-chapter `after` audits, run the **End-to-End Coherence Audit (*Golden Thread Matrix*)** (`../sinura/resources/04-slr-rnd-journal-submission.md` §1) to flag `BROKEN_CHAIN` links (`ACA-07`, `ACA-08`).
 
 ## Universal Abstract Blueprint (IMRaD, `ACA-33`)
 
@@ -99,3 +100,5 @@ For every supervisor, examiner, or reviewer point, output a structured 4-part bl
 4. **Objective Rebuttal Draft:** Polite, appreciative, evidence-backed response ready for a *Response to Reviewers* table or oral defense notes.
 
 **Supervisor Revision from Raw Notes, Complex Peer Reviews & Oral Defense Prep:** Students may paste brief, informal supervisor feedback (e.g., *"judul terlalu luas"*, *"paragraf kurang fokus"*) with their original title or paragraph without pre-analyzing it. Interpret the critique calmly, offer 2–3 focused title options (for title revisions, parameterize unchosen scope elements such as platform, site, demographic, or product category with `[SPEC-XX: ...]` rather than silently inventing an unconfirmed study location) or a revised paragraph preserving real data (`ACA-09`) with a short before/after summary, and provide polite spoken talking points for consultation or seminar/defense Q&A. For multi-reviewer Q1 revisions with **conflicting reviewers** or **out-of-scope experiment requests**, use evidence-based neutral synthesis, objective scope boundaries (`ACA-17`), and exact manuscript line-diff coordinates (`Section X.Y, Page P, Lines L1–L2`; see `../sinura/resources/04-slr-rnd-journal-submission.md`).
+
+**Proactive Mock Reviewer #2 / Pre-Defense Simulation (Opt-In):** When the author requests a pre-submission or pre-defense stress-test without external reviewer notes, generate **3–5 targeted, evidence-grounded killer questions** anchored to concrete methodological red-flags, numeric inconsistencies (`../sinura/resources/03-research-methods-reporting.md` §5–§6), or coherence gaps in the draft—paired with *Why It Matters* and a concrete pre-submission fix or non-defensive oral framing (zero fabricated data/citations, `ACA-01`–`ACA-03`; see `../sinura/resources/04-slr-rnd-journal-submission.md` §6).
