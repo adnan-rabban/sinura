@@ -4,12 +4,12 @@ license: MIT
 compatibility: 'Companion to sinura core (ACA-01 to ACA-36 & scripts/manuscript-guard.cjs); works with Overleaf, TeX Live, MiKTeX, or Markdown-to-Word workflows.'
 metadata:
   author: Adnan Rabbani
-  version: "1.3.0"
+  version: "1.3.1"
 description: 'Overleaf-ready LaTeX (.tex) and MS Word-ready Markdown formatting companion for sinura. Covers Indonesian babel localization, booktabs/tabularx tables, numbered equations with variable glossaries, algorithm2e/listings pseudocode, dynamic cross-references (\label/\ref/\autoref/\cref), bibliography setup, special-character escaping, and clean .tex ↔ Markdown conversion. Use when authoring, debugging, or converting skripsi LaTeX, Overleaf papers, or Word manuscripts. Load with the sinura core.'
 ---
 # sinura-latex
 
-> Part of **sinura** (`v1.3.0`). LaTeX / Overleaf & Word-Ready Markdown Companion for `sinura`.
+> Part of **sinura** (`v1.3.1`). LaTeX / Overleaf & Word-Ready Markdown Companion for `sinura`.
 
 ## How to use this skill
 

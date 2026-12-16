@@ -2,6 +2,12 @@
 
 All notable changes to `sinura` are documented in this file.
 
+## [1.3.1] - 2026-12-17
+
+### Fixed
+- **Protected `--final` integrity gate (`manuscript-guard.cjs`):** Prevented `--ignore-rule` from suppressing `ACA-36` non-standard placeholder findings or missing/unverified BibTeX citation findings (`ACA-33`) when `--final` is active (tracked internally via `WeakSet` with no extra JSON keys).
+- **Hardened in-text prose citation parity (`manuscript-guard.cjs`):** Matched author–year (parenthetical `error` and narrative `warning`) and numeric (`error`) citations in `.md`/`.txt`/`.qmd` against reference lists (including multi-file scans, numbered headings like `## 6. Daftar Pustaka`, 5-line wrapped entries, Indonesian/compound names, and `(Lihat juga ...)`/`(Dikutip dalam ...)` prefixes), while exempting headings, quotes, `ACA-13` `Penelitian Ini (YYYY)` / `This Study (YYYY)` rows, and Likert/CI intervals (`[1, 5]`, `95% CI [12, 18]`). Unverifiable prose citations without a reference list report only under `--final`, and heuristic parity findings remain ignorable.
+
 ## [1.3.0] - 2026-12-16
 
 ### Added
