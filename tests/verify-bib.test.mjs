@@ -333,3 +333,246 @@ test("security & resilience: blocks SSRF/non-allowlisted hosts, malformed DOIs, 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Fase 12: --lookup-missing-doi rejects cross-decade year mismatches while accepting year- and author-compatible matches", async () => {
+  const bib = [
+    "@article{le2024phowhisper,",
+    "  author = {Le, Linh and Nguyen, Tuan},",
+    "  title = {PhoWhisper: Automatic Speech Recognition for Vietnamese},",
+    "  year = {2024}",
+    "}",
+    "@article{nodate_partial,",
+    "  author = {Le, Linh},",
+    "  title = {PhoWhisper: Automatic Speech Recognition for Vietnamese}",
+    "}",
+  ].join("\n");
+  const entries = verifyBib.parseBibEntries(bib, "refs.bib");
+
+  // Crossref returns a 2009 paper with same surname 'Le' and ~0.708 similarity -> must reject (> 2-year gap)
+  const crossDecadeFetch = async () =>
+    mockResponse(200, {
+      message: {
+        items: [
+          {
+            DOI: "10.1109/tasl.2009.2021723",
+            title: ["Automatic Speech Recognition for Vietnamese"],
+            issued: { "date-parts": [[2009]] },
+            author: [{ family: "Le" }],
+          },
+        ],
+      },
+    });
+  const rReject = await verifyBib.verifyBibEntries(entries, {
+    fetchImpl: crossDecadeFetch,
+    lookupMissingDoi: true,
+    openalexApiKey: "",
+    delayMs: 0,
+  });
+  assert.equal(rReject.entries[0].status, "UNVERIFIED_NO_DOI", "Must reject 2024 vs 2009 match even when surname matches");
+  assert.equal(rReject.entries[1].status, "UNVERIFIED_NO_DOI", "When year is absent, containment-only similarity < 0.90 must be rejected");
+
+  // OpenAlex also rejects > 2-year mismatch
+  const oaRejectFetch = async () =>
+    mockResponse(200, {
+      results: [
+        {
+          display_name: "PhoWhisper: Automatic Speech Recognition for Vietnamese",
+          doi: "https://doi.org/10.1234/old.2015.1",
+          publication_year: 2015,
+          authorships: [{ author: { display_name: "Linh Le" } }],
+        },
+      ],
+    });
+  const rOaReject = await verifyBib.verifyBibEntries([entries[0]], {
+    fetchImpl: oaRejectFetch,
+    lookupMissingDoi: true,
+    openalexApiKey: "test-key",
+    delayMs: 0,
+  });
+  assert.equal(rOaReject.entries[0].status, "UNVERIFIED_NO_DOI");
+
+  // Positive case: year within +-2 (2023) + matching author + similarity >= 0.65 -> SUGGESTED_MATCH
+  const validMatchFetch = async () =>
+    mockResponse(200, {
+      message: {
+        items: [
+          {
+            DOI: "10.1109/phowhisper.2023.01",
+            title: ["PhoWhisper: Automatic Speech Recognition for Vietnamese"],
+            issued: { "date-parts": [[2023]] },
+            author: [{ family: "Le" }],
+          },
+        ],
+      },
+    });
+  const rValid = await verifyBib.verifyBibEntries([entries[0]], {
+    fetchImpl: validMatchFetch,
+    lookupMissingDoi: true,
+    openalexApiKey: "",
+    delayMs: 0,
+  });
+  assert.equal(rValid.entries[0].status, "SUGGESTED_MATCH");
+  assert.equal(rValid.entries[0].suggested_doi, "10.1109/phowhisper.2023.01");
+});
+
+test("Fase 12: derives canonical arXiv DataCite DOI from eprint/eprinttype/url while ignoring non-arXiv eprints", async () => {
+  const bib = [
+    "@misc{radford2023,",
+    "  author = {Radford, Alec and Kim, Jong Wook},",
+    "  title = {Robust Speech Recognition via Large-Scale Weak Supervision},",
+    "  year = {2022},",
+    "  eprint = {2212.04356v2},",
+    "  archivePrefix = {arXiv},",
+    "  primaryClass = {eess.AS}",
+    "}",
+    "@misc{oldstyle1999,",
+    "  author = {Witten, Edward},",
+    "  title = {Anti De Sitter Space And Holography},",
+    "  year = {1999},",
+    "  eprint = {hep-th/9901001v1},",
+    "  eprinttype = {arXiv}",
+    "}",
+    "@misc{urlonly2025,",
+    "  author = {ATLAS Collaboration},",
+    "  title = {Flavour Tagging Calibration Study},",
+    "  year = {2025},",
+    "  url = {https://arxiv.org/pdf/2505.19689v1.pdf}",
+    "}",
+    "@misc{hal2024,",
+    "  author = {Dupont, M.},",
+    "  title = {Non ArXiv Repository Entry},",
+    "  year = {2024},",
+    "  eprint = {2212.04356},",
+    "  archivePrefix = {HAL}",
+    "}",
+  ].join("\n");
+
+  const entries = verifyBib.parseBibEntries(bib, "arxiv.bib");
+  assert.equal(verifyBib.deriveArxivDoi(entries[0]), "10.48550/arXiv.2212.04356");
+  assert.equal(verifyBib.deriveArxivDoi(entries[1]), "10.48550/arXiv.hep-th/9901001");
+  assert.equal(verifyBib.deriveArxivDoi(entries[2]), "10.48550/arXiv.2505.19689");
+  assert.equal(verifyBib.deriveArxivDoi(entries[3]), null, "Non-arXiv archivePrefix=HAL must not derive an arXiv DOI");
+
+  const fetchedUrls = [];
+  const mockFetch = async (url) => {
+    fetchedUrls.push(url);
+    if (url.includes("api.datacite.org/dois/10.48550%2FarXiv.2212.04356")) {
+      return mockResponse(200, {
+        data: {
+          attributes: {
+            doi: "10.48550/arxiv.2212.04356",
+            titles: [{ title: "Robust Speech Recognition via Large-Scale Weak Supervision" }],
+            publicationYear: 2022,
+            creators: [{ familyName: "Radford" }],
+          },
+        },
+      });
+    }
+    if (url.includes("api.datacite.org/dois/10.48550%2FarXiv.hep-th%2F9901001")) {
+      return mockResponse(200, {
+        data: {
+          attributes: {
+            doi: "10.48550/arxiv.hep-th/9901001",
+            titles: [{ title: "Anti De Sitter Space And Holography" }],
+            publicationYear: 1999,
+            creators: [{ familyName: "Witten" }],
+          },
+        },
+      });
+    }
+    if (url.includes("api.datacite.org/dois/10.48550%2FarXiv.2505.19689")) {
+      return mockResponse(200, {
+        data: {
+          attributes: {
+            doi: "10.48550/arxiv.2505.19689",
+            titles: [{ title: "Flavour Tagging Calibration Study" }],
+            publicationYear: 2025,
+            creators: [{ name: "ATLAS Collaboration" }],
+          },
+        },
+      });
+    }
+    return mockResponse(404, {});
+  };
+
+  const report = await verifyBib.verifyBibEntries(entries, { fetchImpl: mockFetch, delayMs: 0 });
+  const byKey = Object.fromEntries(report.entries.map((e) => [e.key, e]));
+  assert.equal(byKey.radford2023.status, "VERIFIED");
+  assert.equal(byKey.radford2023.doi_source, "derived_arxiv_eprint");
+  assert.equal(byKey.radford2023.registry, "datacite");
+  assert.equal(byKey.oldstyle1999.status, "VERIFIED");
+  assert.equal(byKey.urlonly2025.status, "VERIFIED");
+  assert.equal(byKey.hal2024.status, "UNVERIFIED_NO_DOI");
+  assert.ok(
+    fetchedUrls.every((u) => !u.includes("api.crossref.org")),
+    "Derived arXiv DOIs should query DataCite directly without wasting Crossref 404 calls"
+  );
+});
+
+test("Fase 12: Zenodo Concept/Software DOI year drift returns VERIFIED with note while versioned DOIs and future years fail", async () => {
+  const bib = [
+    "@software{tensorflow2022,",
+    "  author = {{TensorFlow Developers}},",
+    "  title = {TensorFlow},",
+    "  year = {2022},",
+    "  doi = {10.5281/zenodo.4724125}",
+    "}",
+    "@software{tensorflow_future,",
+    "  author = {{TensorFlow Developers}},",
+    "  title = {TensorFlow},",
+    "  year = {2029},",
+    "  doi = {10.5281/zenodo.4724125}",
+    "}",
+    "@misc{pinned_preprint,",
+    "  author = {Kowalski, A.},",
+    "  title = {Static Preprint Version},",
+    "  year = {2019},",
+    "  doi = {10.5281/zenodo.9999999}",
+    "}",
+  ].join("\n");
+
+  const mockFetch = async (url) => {
+    if (url.includes("api.crossref.org/works/")) {
+      return mockResponse(404, {});
+    }
+    if (url.includes("api.datacite.org/dois/10.5281%2Fzenodo.4724125")) {
+      return mockResponse(200, {
+        data: {
+          attributes: {
+            doi: "10.5281/zenodo.4724125",
+            titles: [{ title: "TensorFlow" }],
+            publicationYear: 2026,
+            types: { resourceTypeGeneral: "Software" },
+            relatedIdentifiers: [{ relationType: "HasVersion", relatedIdentifier: "10.5281/zenodo.15009206" }],
+            creators: [{ familyName: "TensorFlow Developers" }],
+          },
+        },
+      });
+    }
+    if (url.includes("api.datacite.org/dois/10.5281%2Fzenodo.9999999")) {
+      return mockResponse(200, {
+        data: {
+          attributes: {
+            doi: "10.5281/zenodo.9999999",
+            titles: [{ title: "Static Preprint Version" }],
+            publicationYear: 2024,
+            types: { resourceTypeGeneral: "Preprint" },
+            relatedIdentifiers: [{ relationType: "IsVersionOf", relatedIdentifier: "10.5281/zenodo.8888888" }],
+            creators: [{ familyName: "Kowalski" }],
+          },
+        },
+      });
+    }
+    return mockResponse(404, {});
+  };
+
+  const report = await verifyBib.verifyBibEntries(verifyBib.parseBibEntries(bib, "zenodo.bib"), {
+    fetchImpl: mockFetch,
+    delayMs: 0,
+  });
+  const byKey = Object.fromEntries(report.entries.map((e) => [e.key, e]));
+  assert.equal(byKey.tensorflow2022.status, "VERIFIED");
+  assert.ok(byKey.tensorflow2022.notes.some((n) => n.includes("concept/software DOI")));
+  assert.equal(byKey.tensorflow_future.status, "METADATA_MISMATCH", "Future cited year on concept DOI must still fail");
+  assert.equal(byKey.pinned_preprint.status, "METADATA_MISMATCH", "Pinned non-software versioned DOI must still catch year mismatch");
+});

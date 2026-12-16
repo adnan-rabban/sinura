@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * sinura verify-bib.cjs (v1.2.0)
+ * sinura verify-bib.cjs (v1.3.0)
  * Opt-in, zero-dependency BibTeX registry verifier via Crossref, DataCite, DOI RA, and OpenAlex.
  * Strictly separate from offline manuscript-guard.cjs: makes HTTPS requests ONLY when invoked explicitly.
  * Usage: node verify-bib.cjs <file.bib> [--strict] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]
@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const ALLOWED_HOSTS = new Set([
   "api.crossref.org",
   "api.datacite.org",
@@ -22,6 +22,10 @@ const DEFAULT_TIMEOUT_MS = 10000;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 const DEFAULT_DELAY_MS = 150;
 const STRICT_DOI_RE = /^10\.\d{4,9}\/[^\s"<>]+$/i;
+const ARXIV_NEW_ID_RE = /^(\d{4}\.\d{4,5})(?:v\d+)?$/i;
+const ARXIV_OLD_ID_RE = /^([a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?$/i;
+const ARXIV_URL_RE =
+  /arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Za-z]{2})?\/\d{7})(?:v\d+)?(?:\.pdf)?(?:[?#\s)\]}]|$)/i;
 
 function stripLatex(raw) {
   if (!raw) return "";
@@ -186,6 +190,32 @@ function authorsMatch(localAuthorField, remoteSurnames) {
     .split(/\s+/)
     .filter((t) => t.length >= 3);
   return localTokens.some((tok) => remoteNorm.some((r) => tokenMatches(tok, r)));
+}
+
+function deriveArxivDoi(entry) {
+  if (!entry) return null;
+  const rawEprint = stripLatex(entry.eprint || "").trim();
+  const prefix = stripLatex(entry.archivePrefix || entry.eprintType || "").trim().toLowerCase();
+
+  if (rawEprint && (!prefix || prefix === "arxiv")) {
+    const hasExplicitArxivPrefix = /^arxiv:/i.test(rawEprint);
+    if (prefix === "arxiv" || hasExplicitArxivPrefix || (!prefix && Boolean(entry.primaryClass))) {
+      const cleaned = rawEprint.replace(/^arxiv:\s*/i, "").trim();
+      const nm = cleaned.match(ARXIV_NEW_ID_RE);
+      if (nm) return `10.48550/arXiv.${nm[1]}`;
+      const om = cleaned.match(ARXIV_OLD_ID_RE);
+      if (om) return `10.48550/arXiv.${om[1]}`;
+    }
+  }
+
+  for (const field of [entry.url, entry.howpublished]) {
+    if (!field) continue;
+    const raw = stripLatex(field).trim();
+    const um = raw.match(ARXIV_URL_RE);
+    if (um) return `10.48550/arXiv.${um[1]}`;
+  }
+
+  return null;
 }
 
 function normalizeDoi(rawDoi) {
@@ -396,6 +426,11 @@ function parseBibEntries(text, relName = "references.bib") {
       year,
       doi: fields.doi || "",
       url: fields.url || "",
+      eprint: fields.eprint || "",
+      archivePrefix: fields.archiveprefix || "",
+      eprintType: fields.eprinttype || "",
+      primaryClass: fields.primaryclass || "",
+      howpublished: fields.howpublished || "",
     });
   }
 
@@ -502,12 +537,21 @@ function extractDataCiteMetadata(data) {
   const authors = Array.isArray(attrs.creators)
     ? attrs.creators.map((c) => c.familyName || c.name || "").filter(Boolean)
     : [];
+  const resourceTypeGeneral =
+    attrs.types && attrs.types.resourceTypeGeneral ? String(attrs.types.resourceTypeGeneral) : "";
+  const hasVersionRelation =
+    Array.isArray(attrs.relatedIdentifiers) &&
+    attrs.relatedIdentifiers.some(
+      (rel) => rel && String(rel.relationType || "").toLowerCase() === "hasversion"
+    );
   return {
     source: "datacite",
     doi: attrs.doi || "",
     title,
     years,
     authors,
+    resourceTypeGeneral,
+    hasVersionRelation,
   };
 }
 
@@ -523,6 +567,13 @@ function compareEntryWithRemote(entry, remote) {
     }
   }
 
+  const authorOk = authorsMatch(entry.author, remote.authors);
+  if (!authorOk) {
+    mismatches.push(
+      `Author mismatch (local first surname: "${extractFirstAuthorSurname(entry.author)}", remote: "${remote.authors.slice(0, 3).join(", ")}")`
+    );
+  }
+
   let yearMatched = true;
   if (entry.year !== null && remote.years.length > 0) {
     const exact = remote.years.includes(entry.year);
@@ -532,16 +583,27 @@ function compareEntryWithRemote(entry, remote) {
         `Publication year differs by 1 (local: ${entry.year}, remote: ${remote.years.join("/")}; common for early-access vs. issue publication).`
       );
     } else if (!withinOne) {
-      yearMatched = false;
-      mismatches.push(`Year mismatch (local: ${entry.year}, remote: ${remote.years.join("/")})`);
+      const maxRemoteYear = Math.max(...remote.years);
+      const isConceptOrZenodoSoftware =
+        remote.source === "datacite" &&
+        (Boolean(remote.hasVersionRelation) ||
+          (String(remote.resourceTypeGeneral || "").toLowerCase() === "software" &&
+            /^10\.5281\/zenodo\./i.test(remote.doi || "")));
+      if (
+        isConceptOrZenodoSoftware &&
+        entry.year < maxRemoteYear &&
+        titleSim !== null &&
+        titleSim >= 0.85 &&
+        authorOk
+      ) {
+        notes.push(
+          `DataCite concept/software DOI resolved to newer release year ${maxRemoteYear} (cited: ${entry.year}); title and author verified.`
+        );
+      } else {
+        yearMatched = false;
+        mismatches.push(`Year mismatch (local: ${entry.year}, remote: ${remote.years.join("/")})`);
+      }
     }
-  }
-
-  const authorOk = authorsMatch(entry.author, remote.authors);
-  if (!authorOk) {
-    mismatches.push(
-      `Author mismatch (local first surname: "${extractFirstAuthorSurname(entry.author)}", remote: "${remote.authors.slice(0, 3).join(", ")}")`
-    );
   }
 
   if (mismatches.length > 0 || !yearMatched) {
@@ -581,6 +643,20 @@ function extractOpenAlexCandidate(work) {
   return { source: "openalex", doi: doiRaw, title, years, authors };
 }
 
+function isHighConfidenceCandidate(entry, cand, sim) {
+  if (!cand || typeof sim !== "number") return false;
+  const hasBothYears = entry.year !== null && Array.isArray(cand.years) && cand.years.length > 0;
+  if (hasBothYears && !cand.years.some((y) => Math.abs(y - entry.year) <= 2)) {
+    return false;
+  }
+  const hasBothAuthors = Boolean(entry.author) && Array.isArray(cand.authors) && cand.authors.length > 0;
+  if (hasBothAuthors && !authorsMatch(entry.author, cand.authors)) {
+    return false;
+  }
+  const minSim = hasBothYears && hasBothAuthors ? 0.65 : 0.9;
+  return sim >= minSim;
+}
+
 function buildUserAgent(mailto) {
   const contact = mailto ? `; mailto:${mailto}` : "";
   return `sinura-verify-bib/${VERSION} (https://github.com/adnan-rabban/sinura${contact})`;
@@ -605,7 +681,7 @@ async function lookupMissingDoiCandidate(entry, ctx) {
       for (const work of oaRes.data.results) {
         const cand = extractOpenAlexCandidate(work);
         const sim = computeTitleSimilarity(entry.title, cand.title);
-        if (sim >= 0.65 && authorsMatch(entry.author, cand.authors)) {
+        if (isHighConfidenceCandidate(entry, cand, sim)) {
           return {
             status: "SUGGESTED_MATCH",
             registry: "openalex",
@@ -652,7 +728,7 @@ async function lookupMissingDoiCandidate(entry, ctx) {
     const cand = extractCrossrefMetadata({ message: item });
     if (!cand) continue;
     const sim = computeTitleSimilarity(entry.title, cand.title);
-    if (sim >= 0.65 && authorsMatch(entry.author, cand.authors)) {
+    if (isHighConfidenceCandidate(entry, cand, sim)) {
       return {
         status: "SUGGESTED_MATCH",
         registry: "crossref",
@@ -676,19 +752,25 @@ async function lookupMissingDoiCandidate(entry, ctx) {
 }
 
 async function verifySingleEntry(entry, ctx) {
+  const derivedArxivDoi = !entry.doi ? deriveArxivDoi(entry) : null;
+  const effectiveRawDoi = entry.doi || derivedArxivDoi || "";
+  const doiSource = entry.doi ? null : derivedArxivDoi ? "derived_arxiv_eprint" : null;
   const base = {
     key: entry.key,
     file: entry.file,
     line: entry.line,
     type: entry.type,
-    doi: entry.doi ? normalizeDoi(entry.doi).raw : null,
+    doi: effectiveRawDoi ? normalizeDoi(effectiveRawDoi).raw : null,
   };
+  if (doiSource) {
+    base.doi_source = doiSource;
+  }
 
   if (/^NEEDED_/i.test(entry.key)) {
     return { ...base, status: "SKIPPED_PLACEHOLDER", message: "Intentional Tier 1 placeholder key (ACA-01)." };
   }
 
-  if (!entry.doi) {
+  if (!effectiveRawDoi) {
     if (!ctx.lookupMissingDoi) {
       return {
         ...base,
@@ -700,7 +782,7 @@ async function verifySingleEntry(entry, ctx) {
     return { ...base, ...looked };
   }
 
-  const doiInfo = normalizeDoi(entry.doi);
+  const doiInfo = normalizeDoi(effectiveRawDoi);
   if (!doiInfo.valid) {
     return {
       ...base,
@@ -713,32 +795,34 @@ async function verifySingleEntry(entry, ctx) {
   const headers = { "User-Agent": buildUserAgent(ctx.mailto) };
   const mailtoQuery = ctx.mailto ? `?mailto=${encodeURIComponent(ctx.mailto)}` : "";
 
-  // Stage 1: Crossref REST API
-  const crUrl = `https://api.crossref.org/works/${encodedDoi}${mailtoQuery}`;
-  const crRes = await safeFetchJson(crUrl, {
-    fetchImpl: ctx.fetchImpl,
-    headers,
-    timeoutMs: ctx.timeoutMs,
-    maxBytes: ctx.maxBytes,
-  });
+  // Stage 1: Crossref REST API (skip guaranteed 404 when DOI was derived from arXiv eprint -> DataCite)
+  if (doiSource !== "derived_arxiv_eprint") {
+    const crUrl = `https://api.crossref.org/works/${encodedDoi}${mailtoQuery}`;
+    const crRes = await safeFetchJson(crUrl, {
+      fetchImpl: ctx.fetchImpl,
+      headers,
+      timeoutMs: ctx.timeoutMs,
+      maxBytes: ctx.maxBytes,
+    });
 
-  if (crRes.ok) {
-    const meta = extractCrossrefMetadata(crRes.data);
-    if (!meta) {
-      return { ...base, doi: doiInfo.normalized, status: "NETWORK_ERROR", message: "Unexpected Crossref payload shape." };
+    if (crRes.ok) {
+      const meta = extractCrossrefMetadata(crRes.data);
+      if (!meta) {
+        return { ...base, doi: doiInfo.normalized, status: "NETWORK_ERROR", message: "Unexpected Crossref payload shape." };
+      }
+      return { ...base, doi: doiInfo.normalized, ...compareEntryWithRemote(entry, meta) };
     }
-    return { ...base, doi: doiInfo.normalized, ...compareEntryWithRemote(entry, meta) };
-  }
-  if (crRes.status === 429) {
-    return { ...base, doi: doiInfo.normalized, status: "RATE_LIMITED", message: crRes.error };
-  }
-  if (crRes.status !== 404) {
-    return {
-      ...base,
-      doi: doiInfo.normalized,
-      status: "NETWORK_ERROR",
-      message: `Crossref query failed: ${crRes.error || `HTTP ${crRes.status}`}`,
-    };
+    if (crRes.status === 429) {
+      return { ...base, doi: doiInfo.normalized, status: "RATE_LIMITED", message: crRes.error };
+    }
+    if (crRes.status !== 404) {
+      return {
+        ...base,
+        doi: doiInfo.normalized,
+        status: "NETWORK_ERROR",
+        message: `Crossref query failed: ${crRes.error || `HTTP ${crRes.status}`}`,
+      };
+    }
   }
 
   // Stage 2: DataCite REST API fallback (prevents false 404 on arXiv, Zenodo, Dryad, OSF, Figshare DOIs)
@@ -829,9 +913,12 @@ async function verifyBibEntries(entries, options = {}) {
   let networkCalls = 0;
 
   for (const entry of entries) {
+    const derivedDoi = !entry.doi ? deriveArxivDoi(entry) : null;
     const needsNetwork =
       !/^NEEDED_/i.test(entry.key) &&
-      ((Boolean(entry.doi) && normalizeDoi(entry.doi).valid) || (!entry.doi && ctx.lookupMissingDoi && Boolean(entry.title)));
+      ((Boolean(entry.doi) && normalizeDoi(entry.doi).valid) ||
+        Boolean(derivedDoi) ||
+        (!entry.doi && ctx.lookupMissingDoi && Boolean(entry.title)));
     if (needsNetwork && networkCalls > 0 && ctx.delayMs > 0) {
       await sleep(ctx.delayMs);
     }
@@ -1010,8 +1097,10 @@ module.exports = {
   VERSION,
   authorsMatch,
   computeTitleSimilarity,
+  deriveArxivDoi,
   extractAllAuthorSurnames,
   extractFirstAuthorSurname,
+  isHighConfidenceCandidate,
   normalizeDoi,
   parseBibEntries,
   parseVerifyArgs,
