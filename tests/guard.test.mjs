@@ -1149,3 +1149,97 @@ test("Fase 14: bare ABSTRAK/Abstract headings extracted safely without swallowin
     );
   });
 });
+
+test("Fase 15: --final protects ACA-36 and missing-BibTeX ACA-33 from --ignore-rule without leaking internal JSON fields", () => {
+  withTempDir((dir) => {
+    const md = path.join(dir, "a.md");
+    fs.writeFileSync(md, "Hasil TBD.\n", "utf8");
+    assert.equal(runGuard(["check", md, "--ignore-rule", "ACA-36"]).json.status, "PASS");
+    const resMd = runGuard(["check", md, "--final", "--ignore-rule", "ACA-36"]);
+    assert.equal(resMd.status, 1);
+    assert.equal(resMd.json.ignored_findings_count, 0);
+    assert.equal("integrity" in resMd.json.mechanical_findings[0], false, "Must not leak internal integrity key in public JSON");
+
+    const tex = path.join(dir, "b.tex");
+    fs.writeFileSync(tex, "Teks \\cite{takada}.\n", "utf8");
+    const resTex = runGuard(["check", tex, "--final", "--ignore-rule", "ACA-33"]);
+    assert.equal(resTex.status, 1);
+    assert.equal(resTex.json.ignored_findings_count, 0);
+    assert.equal("integrity" in resTex.json.mechanical_findings[0], false, "Must not leak internal integrity key in public JSON");
+  });
+});
+
+test("Fase 15: prose author-year and numeric citation parity flags missing entries across single and multi-file scans", () => {
+  const checkParity = (body, ...flags) =>
+    withTempDir((dir) => {
+      const fp = path.join(dir, "a.md");
+      fs.writeFileSync(fp, body, "utf8");
+      return runGuard(["check", fp, ...flags]).json.mechanical_findings.filter((f) => f.rule === "ACA-33");
+    });
+
+  const list = "\n\n## Daftar Pustaka\n\nPutra, A. (2020). Judul. Jurnal X.\n";
+  const rParen = checkParity(`Efektif (Rahman et al., 2019).${list}`);
+  assert.equal(rParen.length, 1);
+  assert.equal(rParen[0].severity, "error");
+
+  const rNarr = checkParity(`Menurut Fiktif (2023), benar.${list}`);
+  assert.equal(rNarr.length, 1);
+  assert.equal(rNarr[0].severity, "warning");
+
+  const rNum = checkParity("Terbukti [7].\n\nDAFTAR PUSTAKA\n\n[1] A. Putra, Judul, 2020.\n");
+  assert.equal(rNum.length, 1);
+  assert.equal(rNum[0].severity, "error");
+
+  // Multi-file directory scan where reference list lives in a separate file
+  withTempDir((dir) => {
+    fs.writeFileSync(path.join(dir, "bab1.md"), "Rujukan sah (Putra, 2020) dan fiktif (Ghost, 2022).\n", "utf8");
+    fs.writeFileSync(path.join(dir, "daftar-pustaka.md"), "## Daftar Pustaka\n\nPutra, A. (2020). Judul.\n", "utf8");
+    const rDir = runGuard(["check", dir]);
+    const aca33 = rDir.json.mechanical_findings.filter((f) => f.rule === "ACA-33");
+    assert.equal(aca33.length, 1);
+    assert.ok(aca33[0].message.includes("Ghost (2022)"));
+  });
+
+  // Without a reference list, only --final reports unverifiable prose citations
+  assert.equal(checkParity("Efektif (Rahman, 2019).\n").length, 0);
+  assert.equal(checkParity("Efektif (Rahman, 2019).\n", "--final").length, 1);
+
+  // Heuristic parity findings stay ignorable under --final --ignore-rule ACA-33
+  const missingBody = `Efektif (Suryadi, 2023).${list}`;
+  assert.equal(checkParity(missingBody, "--final").length, 1);
+  assert.equal(checkParity(missingBody, "--final", "--ignore-rule", "ACA-33").length, 0);
+});
+
+test("Fase 15: prose parity handles Indonesian/compound names, wrapped refs, numbered ref headings, and exempts ACA-13/Likert/quotes/headings", () => {
+  withTempDir((dir) => {
+    const fp = path.join(dir, "thesis.md");
+    const body = [
+      "## Bab II Kajian Pustaka (2024)",
+      "",
+      "Menurut Putra (2020), hasil valid (Lihat juga Putra, 2020; Dikutip dalam Siti Rahmawati, 2021; Van der Meer, 2020; Santoso dkk., 2021) [1], [1-2].",
+      "Uji (n = 120, p < 0.05), skala Likert [1, 5], 95% CI [12, 18], rentang [0, 1], array x[3], lihat (Gambar 1) pada (Januari, 2024) di (Bandung, 2023) dengan PRISMA (2020).",
+      "> Kutipan langsung oleh Smith (2018) dan \"temuan oleh Jones (2017)\" tidak boleh memicu error.",
+      "",
+      "| Penelitian | Skor [1-5] |",
+      "| :--- | :--- |",
+      "| Putra (2020) | 91.0 |",
+      "| Penelitian Ini (2026) | 94.2 |",
+      "| This Study (2026) | 94.2 |",
+      "",
+      "## 6. Daftar Pustaka",
+      "",
+      "[1] Putra, A. (2020). Judul.",
+      "[2] Santoso, B., Wijaya, C.,",
+      "    Pratama, D.,",
+      "    dan Lestari, E.",
+      "    Jurnal Sistem Informasi, vol. 10, 2021.",
+      "",
+      "Rahmawati, S. (2021). Evaluasi Layanan Akademik. Jurnal TI.",
+      "Meer, J. van der (2020). Distributed Queuing Models. IEEE Access.",
+    ].join("\n");
+    fs.writeFileSync(fp, body, "utf8");
+    const res = runGuard(["check", fp, "--final"]);
+    assert.equal(res.status, 0, `Unexpected findings: ${JSON.stringify(res.json.mechanical_findings)}`);
+    assert.equal(res.json.mechanical_findings.filter((f) => f.rule === "ACA-33").length, 0);
+  });
+});

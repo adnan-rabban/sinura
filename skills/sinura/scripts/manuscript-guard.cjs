@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * sinura manuscript-guard.cjs (v1.3.0)
+ * sinura manuscript-guard.cjs (v1.3.1)
  * Zero-dependency offline deterministic checker for academic manuscripts (.md / .tex / .txt / .qmd).
  * Subcommands: check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] [--ignore-rule ACA-XX,...], ledger <path>, self-test
  */
@@ -1117,6 +1117,146 @@ function scanRepeatedOpeners(activeLines, isTex, relName, findings) {
   }
 }
 
+const REF_LIST_HEADING =
+  /^\s*(?:#{1,6}\s+)?(?:\*\*|__)?(?:(?:bab\s+[ivx\d]+|[ivx\d]+\.?)\s+)?(?:daftar\s+pustaka|references|bibliography|referensi)(?:\s+(?:and|dan)\s+notes)?(?:\*\*|__)?\s*:?\s*$/i;
+const REF_LIST_END = /^\s*(?:#{1,6}\s+\S|(?:LAMPIRAN|APPENDIX|BAB\s+[IVX\d]+)\b)/;
+const REF_ENTRY_START = /^(?:\s*(?:\[\d+\]|\d+\.\s|[-*+]\s)|\p{Lu}[\p{L}'’\-]+,\s)/u;
+const NOT_AUTHORS =
+  /^(?:januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember|january|february|march|may|june|july|august|october|december|tabel|gambar|table|figure|bab|chapter|tahun|year|periode|period|semester|tahap|phase|versi|version|skala|scale|ini|tersebut|study|penelitian|kajian|hasil|metode|model|sistem|dataset|data|evaluasi|analisis|pengujian|pustaka|kasus|nasional|global|undang-undang|peraturan|pasal|ayat|lihat|dikutip|misalnya|dalam|see|cited|compare|indonesia|jakarta|bandung|surabaya|yogyakarta|semarang|medan|makassar|prisma|consort|strobe|coreq|eyd|kbbi|iso|ieee|acm|python|java|linux|windows|android|tensorflow|pytorch|react|docker)$/i;
+const NAME_PARTICLES = new Set(["van", "der", "de", "den", "la", "le", "da", "dos", "del", "al", "el", "bin", "binti"]);
+const PAREN_PART =
+  /^(?:(?:lihat(?:\s+juga)?|see(?:\s+also)?|dikutip\s+dalam|cited\s+in|dalam|misalnya,?|cf\.|e\.g\.,?|i\.e\.,?|compare)\s+)?(\p{Lu}[^,()\d]{1,60}?),\s*((?:19|20)\d{2})[a-z]?(?:,\s*(?:pp?|hlm|hal|h)\.\s*[\d\-–]+)?$/u;
+const NARRATIVE_CITE =
+  /(\p{Lu}[\p{L}'’\-]+)(?:\s+(?:et al\.|dkk\.)|\s+(?:&|dan|and)\s+\p{Lu}[\p{L}'’\-]+)?\s+\(((?:19|20)\d{2})[a-z]?(?:,[^)]*)?\)/gu;
+const NUMERIC_CITE = /(?<![\p{L}\p{N}_\]\\])\[(\d{1,3}(?:\s*[,\-–]\s*\d{1,3}){0,20})\](?![(:\[])/gu;
+const NUMERIC_INTERVAL_CTX =
+  /(?:\b(?:skala|rentang|interval|range|scale|likert|ci|skor|nilai|score|level|kelas|usia|umur|tahap|bobot|dimensi|rasio|indeks|kadar)\s*$|\b\d{1,2}%\s*ci\s*$)/i;
+
+function extractAuthorCandidates(rawAuthor) {
+  const primary = String(rawAuthor || "")
+    .replace(/\s+(?:et\s+al\.?|dkk\.?)\b.*$/i, "")
+    .split(/\s+(?:&|dan|and)\s+/i)[0]
+    .trim();
+  if (!primary) return [];
+  const rawTokens = primary
+    .split(/\s+/)
+    .map((t) => t.replace(/^[("'’]+|[.,;:)'"]+$/g, ""))
+    .filter((t) => t.length >= 2 && /[\p{L}]/u.test(t));
+  if (rawTokens.length === 0) return [];
+  if (rawTokens.some((t) => NOT_AUTHORS.test(t))) {
+    // Reject obvious non-author phrases such as "Penelitian Ini" or "Kajian Pustaka"
+    if (rawTokens.every((t) => NOT_AUTHORS.test(t) || NAME_PARTICLES.has(t.toLowerCase()))) return [];
+  }
+  const meaningful = rawTokens.filter((t) => !NAME_PARTICLES.has(t.toLowerCase()) && !NOT_AUTHORS.test(t));
+  if (meaningful.length === 0) return [];
+  if (meaningful.length === 1) return [meaningful[0]];
+  // Prefer last meaningful token (handles "Siti Rahmawati" & "Van der Meer"), plus first token (corporate / inverted names)
+  const last = meaningful[meaningful.length - 1];
+  const first = meaningful[0];
+  return last.toLowerCase() === first.toLowerCase() ? [last] : [last, first];
+}
+
+function extractProseCitations(line, relName, lineNo, out, { isTableRow = false } = {}) {
+  if (!line) return;
+  const probe = line.replace(/`[^`]*`|\$[^$]*\$|https?:\/\/\S+/g, " ");
+  const add = (cite) => out.push({ file: relName, line: lineNo, ...cite });
+  const addAuthorYear = (author, year, severity) => {
+    const candidates = extractAuthorCandidates(author);
+    if (candidates.length === 0) return;
+    add({ kind: "author-year", surname: candidates[0], candidates, year, severity });
+  };
+  for (const group of probe.matchAll(/\(([^()]*)\)/g)) {
+    for (const part of group[1].split(";")) {
+      const m = part.trim().match(PAREN_PART);
+      if (m) addAuthorYear(m[1], m[2], "error");
+    }
+  }
+  for (const m of probe.matchAll(NARRATIVE_CITE)) {
+    addAuthorYear(m[1], m[2], "warning");
+  }
+  if (!isTableRow) {
+    for (const m of probe.matchAll(NUMERIC_CITE)) {
+      const prefix = probe.slice(Math.max(0, m.index - 28), m.index);
+      if (NUMERIC_INTERVAL_CTX.test(prefix)) continue;
+      const numbers = [];
+      let valid = true;
+      for (const piece of m[1].split(",")) {
+        const parts = piece.split(/[\-–]/).map((n) => Number.parseInt(n.trim(), 10));
+        if (parts.length > 2 || parts.some((n) => Number.isNaN(n))) {
+          valid = false;
+          break;
+        }
+        const from = parts[0];
+        const to = parts.length === 2 ? parts[1] : from;
+        if (to < from || to - from > 50) continue;
+        for (let n = from; n <= to; n++) numbers.push(n);
+      }
+      if (!valid || numbers.length === 0 || numbers.includes(0)) continue;
+      for (const number of numbers) add({ kind: "numeric", number, severity: "error" });
+    }
+  }
+}
+
+function checkReferenceParity(agg, options) {
+  const { refLines, proseCites } = agg;
+  const report = (c, message) =>
+    agg.findings.push({ file: c.file, line: c.line, rule: "ACA-33", severity: c.severity, message });
+  const label = (c) => (c.kind === "numeric" ? `[${c.number}]` : `${c.surname} (${c.year})`);
+
+  const nonEmptyRefLines = refLines.filter((r) => r.text.trim().length > 0);
+  if (nonEmptyRefLines.length === 0) {
+    // A chapter file often has no list of its own, so this only blocks the final gate.
+    if (options.final) {
+      for (const c of proseCites) {
+        report(c, `In-text citation ${label(c)} cannot be verified: no reference list found in the scan scope.`);
+      }
+    }
+    return;
+  }
+
+  const numbers = new Set();
+  for (const r of nonEmptyRefLines) {
+    const m = r.text.match(/^\s*(?:[-*+]\s+)?(?:\[(\d{1,3})\]|(\d{1,3})\.\s)/);
+    if (m) numbers.add(Number.parseInt(m[1] || m[2], 10));
+  }
+
+  const windows = [];
+  for (let i = 0; i < refLines.length; i++) {
+    const r = refLines[i];
+    if (!r.text.trim()) continue;
+    let text = r.text;
+    for (let j = i + 1; j <= i + 5 && j < refLines.length; j++) {
+      if (refLines[j].file !== r.file || !refLines[j].text.trim() || REF_ENTRY_START.test(refLines[j].text)) {
+        break;
+      }
+      text += " " + refLines[j].text;
+    }
+    windows.push({ first: r.text, text });
+  }
+
+  const authorYearCache = new Map();
+  for (const c of proseCites) {
+    if (c.kind === "numeric") {
+      if (numbers.size > 0 && !numbers.has(c.number)) {
+        report(c, `In-text citation ${label(c)} has no matching entry in the reference list.`);
+      }
+      continue;
+    }
+    const candidates = c.candidates && c.candidates.length > 0 ? c.candidates : [c.surname];
+    const cacheKey = `${candidates.map((x) => x.toLowerCase()).join("|")}::${c.year}`;
+    let matched = authorYearCache.get(cacheKey);
+    if (matched === undefined) {
+      const nameRes = candidates.map((cand) => new RegExp(`(?<![\\p{L}])${escapeRegExp(cand)}(?![\\p{L}])`, "iu"));
+      const yearRe = new RegExp(`(?<!\\d)${c.year}(?!\\d)`);
+      matched = windows.some((w) => yearRe.test(w.text) && nameRes.some((nr) => nr.test(w.first)));
+      authorYearCache.set(cacheKey, matched);
+    }
+    if (!matched) {
+      report(c, `In-text citation ${label(c)} has no matching entry in the reference list.`);
+    }
+  }
+}
+
 function scanText(text, relName, ext, options = {}) {
   const isTex = ext === ".tex";
   const rawLines = text.split(/\r?\n/);
@@ -1133,12 +1273,18 @@ function scanText(text, relName, ext, options = {}) {
     citations: [],
     bibitemKeys: new Set(),
     bibRefs: [],
+    refLines: [],
+    proseCites: [],
+    finalProtected: new WeakSet(),
     hasNociteStar: false,
     hasDocumentClass: false,
     sections: [],
     eqLabels: [],
+    refLines: [],
+    proseCites: [],
   };
 
+  let inRefList = false;
   let inReferences = false;
   let inTexBibEnv = false;
   let inTexQuoteEnv = false;
@@ -1149,6 +1295,9 @@ function scanText(text, relName, ext, options = {}) {
     const activeLine = activeLines[i];
     if (!activeLine || !activeLine.trim()) {
       inMultilineQuote = false;
+      if (!isTex && inRefList) {
+        state.refLines.push({ file: relName, text: "" });
+      }
       continue;
     }
 
@@ -1175,22 +1324,37 @@ function scanText(text, relName, ext, options = {}) {
           inReferences = PATTERNS.REFERENCE_HEADING.test(lastSec.title.trim());
         }
       }
-    } else if (isHeadingLine) {
-      const hm = activeLine.match(/^(#{1,3})\s+(.+)/);
-      if (hm) {
-        inReferences = PATTERNS.REFERENCE_HEADING.test(hm[2].trim());
+    } else {
+      if (REF_LIST_HEADING.test(activeLine)) {
+        inRefList = true;
+        inReferences = true;
+      } else if (inRefList && REF_LIST_END.test(activeLine)) {
+        inRefList = false;
+        inReferences = false;
+      } else if (isHeadingLine) {
+        const hm = activeLine.match(/^(#{1,3})\s+(.+)/);
+        if (hm) {
+          inReferences = PATTERNS.REFERENCE_HEADING.test(hm[2].trim());
+          if (inReferences) inRefList = true;
+        }
+      }
+      if (inRefList && !REF_LIST_HEADING.test(activeLine)) {
+        state.refLines.push({ file: relName, text: activeLine });
       }
     }
 
     const isQuoteLine = isTex ? inTexQuoteEnv : /^\s*>/.test(activeLine);
     const isTableRow = !isTex && /^\s*\|/.test(activeLine);
     let unquotedOverride = null;
-    if (!isQuoteLine && !(inReferences || inTexBibEnv)) {
+    if (!isQuoteLine && !(inReferences || inTexBibEnv || inRefList)) {
       const q = stripQuotesWithState(activeLine, isTex, inMultilineQuote);
       unquotedOverride = q.text;
       inMultilineQuote = q.inMultilineQuote;
       if (!isTex) {
         extractPandocCitations(unquotedOverride, relName, lineNo, state);
+        if (!isHeadingLine) {
+          extractProseCitations(unquotedOverride, relName, lineNo, state.proseCites, { isTableRow });
+        }
       }
     }
 
@@ -1257,6 +1421,9 @@ function scanTarget(targetPath, options = {}) {
     citations: [],
     bibitemKeys: new Set(),
     bibRefs: [],
+    refLines: [],
+    proseCites: [],
+    finalProtected: new WeakSet(),
     hasNociteStar: false,
     sections: [],
     eqLabels: [],
@@ -1276,6 +1443,8 @@ function scanTarget(targetPath, options = {}) {
     aggregate.citations.push(...res.citations);
     for (const k of res.bibitemKeys) aggregate.bibitemKeys.add(k);
     aggregate.bibRefs.push(...res.bibRefs);
+    aggregate.refLines.push(...res.refLines);
+    aggregate.proseCites.push(...res.proseCites);
     if (res.hasNociteStar) aggregate.hasNociteStar = true;
     if (res.hasDocumentClass) aggregate.hasDocumentClass = true;
     aggregate.sections.push(...res.sections);
@@ -1386,13 +1555,15 @@ function runBibtexParityAndMetrics(agg, options = {}) {
   if (bibFiles.length === 0) {
     for (const c of agg.citations) {
       if (agg.bibitemKeys.has(c.key)) continue;
-      agg.findings.push({
+      const finding = {
         file: c.file,
         line: c.line,
         rule: "ACA-33",
         severity: "error",
         message: `Citation key "${c.key}" cannot be verified: no .bib file or \\bibitem found in the scan scope.`,
-      });
+      };
+      agg.findings.push(finding);
+      agg.finalProtected.add(finding);
     }
     return null;
   }
@@ -1418,13 +1589,15 @@ function runBibtexParityAndMetrics(agg, options = {}) {
       citedKeysLower.add(c.key.toLowerCase());
       if (agg.bibitemKeys.has(c.key)) continue;
       if (!bibKeys.has(c.key) && !bibKeysLower.has(c.key.toLowerCase())) {
-        agg.findings.push({
+        const finding = {
           file: c.file,
           line: c.line,
           rule: "ACA-33",
           severity: "error",
           message: `Missing BibTeX entry for citation key "${c.key}".`,
-        });
+        };
+        agg.findings.push(finding);
+        agg.finalProtected.add(finding);
       }
     }
 
@@ -1530,12 +1703,13 @@ function runCheck(targetPath, options = {}) {
   }
 
   const referenceMetrics = runBibtexParityAndMetrics(agg, options);
+  checkReferenceParity(agg, options);
 
   let ignoredCount = 0;
   const activeFindings =
     ignoredSet.size > 0
       ? agg.findings.filter((f) => {
-          if (ignoredSet.has(f.rule)) {
+          if (ignoredSet.has(f.rule) && !(options.final && (agg.finalProtected.has(f) || f.rule === "ACA-36"))) {
             ignoredCount += 1;
             return false;
           }
@@ -1553,7 +1727,7 @@ function runCheck(targetPath, options = {}) {
 
   const out = {
     tool: "sinura/manuscript-guard",
-    version: "1.3.0",
+    version: "1.3.1",
     status,
     files_scanned: agg.filesCount,
     open_placeholders_count: agg.placeholders.length,
@@ -1579,7 +1753,7 @@ function runLedger(targetPath) {
 
   return {
     tool: "sinura/manuscript-guard",
-    version: "1.3.0",
+    version: "1.3.1",
     files_scanned: agg.filesCount,
     sections: agg.sections,
     equation_labels: agg.eqLabels,
@@ -1799,6 +1973,29 @@ function runSelfTest() {
   assert(r14.placeholders.some((p) => p.token === "[@NEEDED_01]"), "should track [@NEEDED_01] as open placeholder");
   assert(r14.abstracts.length === 1, "should extract bare ABSTRAK heading");
 
+  // 15. Fase 15: prose citation extraction (exempting ACA-13 Penelitian Ini, Likert [1, 5], headings, and quotes)
+  const r15 = scanText(
+    [
+      "## Kajian Pustaka (2024)",
+      "Efektif (Rahman et al., 2019; Lihat juga Putra, 2020) dan skala Likert [1, 5] serta [7].",
+      "| Penelitian Ini (2026) | This Study (2026) |",
+      "> Kutipan langsung oleh Smith (2018).",
+      "",
+      "## 6. Daftar Pustaka",
+      "[1] Putra, A. (2020). Judul.",
+    ].join("\n"),
+    "f15.md",
+    ".md"
+  );
+  assert(
+    r15.proseCites.length === 3 &&
+      r15.proseCites.some((c) => c.surname === "Rahman" && c.year === "2019") &&
+      r15.proseCites.some((c) => c.surname === "Putra" && c.year === "2020") &&
+      r15.proseCites.some((c) => c.kind === "numeric" && c.number === 7),
+    "should extract real prose citations while exempting headings, ACA-13 Penelitian Ini/This Study, Likert [1, 5], and quotes"
+  );
+  assert(r15.refLines.some((r) => r.text.includes("Putra, A.")), "should capture numbered Daftar Pustaka entries");
+
   return { status: "ok", tests_passed: passed };
 }
 
@@ -1815,6 +2012,7 @@ function parsePositiveInt(val, flagName) {
 
 function parseCheckArgs(rest) {
   let strict = false;
+  let final = false;
   let failOnPlaceholders = false;
   let target = null;
   let abstractMin = 150;
@@ -1842,6 +2040,7 @@ function parseCheckArgs(rest) {
       continue;
     }
     if (raw === "--final") {
+      final = true;
       strict = true;
       failOnPlaceholders = true;
       continue;
@@ -1919,6 +2118,7 @@ function parseCheckArgs(rest) {
 
   const ignoreRules = [...normalizeIgnoreRules(ignoreRulesRaw)];
   const options = { abstractMin, abstractMax, lang, venue, checkUnusedBib, proseLint };
+  if (final) options.final = true;
   if (referenceYear !== null) options.referenceYear = referenceYear;
   if (ignoreRules.length > 0) options.ignoreRules = ignoreRules;
 
