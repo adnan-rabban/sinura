@@ -14,9 +14,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = path.resolve(__dirname, "..");
 const SKILLS_ROOT = path.join(PKG_ROOT, "skills");
 const GUARD_PATH = path.join(SKILLS_ROOT, "sinura", "scripts", "manuscript-guard.cjs");
+const VERIFY_BIB_PATH = path.join(SKILLS_ROOT, "sinura", "scripts", "verify-bib.cjs");
 const PKG = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, "package.json"), "utf8"));
 
-const GUARD_SUBCOMMANDS = new Set(["check", "ledger", "self-test"]);
+const GUARD_SUBCOMMANDS = new Set(["check", "ledger", "self-test", "verify-bib"]);
 
 function printHelp(themeMode) {
   const palette = createPalette(themeMode);
@@ -47,6 +48,9 @@ function printHelp(themeMode) {
       `                                  --venue thesis|journal --check-unused-bib --ref-year <YYYY> --prose-lint`,
       `${palette.accent("ledger <path>")}            Extract headings, equation labels & open placeholders`,
       `${palette.accent("self-test")}                Run built-in manuscript-guard unit tests`,
+      `${palette.accent("verify-bib <file.bib>")}    Opt-in online DOI/metadata verification (Crossref/DataCite/OpenAlex)`,
+      `                         Options: --strict --lookup-missing-doi --mailto <email>`,
+      `                                  --openalex-api-key <key> --timeout <ms> --json --pretty`,
     ],
     palette
   );
@@ -287,6 +291,51 @@ function renderPrettyCheckReport(result, palette) {
   renderOutro(palette.muted("Pass --json for raw machine-readable output."), palette);
 }
 
+function renderPrettyVerifyBibReport(result, palette) {
+  const sym = getSymbols(palette);
+  const s = result.summary || {};
+  const statusColor =
+    result.status === "PASS"
+      ? palette.green(result.status)
+      : result.status === "PASS-WITH-UNVERIFIED"
+        ? palette.amber(result.status)
+        : palette.boldFg(result.status);
+  const statusIcon = result.status === "PASS" ? sym.ok : sym.warn;
+
+  const lines = [
+    `${statusIcon}  Status         ${statusColor}`,
+    `${sym.done}  Total entries  ${palette.fg(String(s.total_entries ?? 0))}`,
+    `${sym.ok}  Verified       ${palette.fg(String(s.verified ?? 0))}${s.verified_other_ra ? palette.muted(` (+${s.verified_other_ra} other RA)`) : ""}`,
+    `${sym.warn}  Issues         ${palette.fg(String((s.doi_not_found ?? 0) + (s.metadata_mismatch ?? 0) + (s.invalid_doi_format ?? 0)))}${s.network_error || s.rate_limited ? palette.muted(` (${(s.network_error ?? 0) + (s.rate_limited ?? 0)} network/rate)`) : ""}`,
+    `${sym.done}  Unverified     ${palette.fg(String((s.unverified_no_doi ?? 0) + (s.suggested_match ?? 0) + (s.skipped_placeholder ?? 0)))}`,
+  ];
+
+  if (Array.isArray(result.entries) && result.entries.length > 0) {
+    lines.push("");
+    lines.push(palette.boldFg("Entries"));
+    const limit = 25;
+    for (const e of result.entries.slice(0, limit)) {
+      const icon = e.status === "VERIFIED" ? sym.ok : e.status === "SKIPPED_PLACEHOLDER" || e.status === "UNVERIFIED_NO_DOI" ? sym.done : sym.warn;
+      const detail =
+        e.issues && e.issues.length > 0
+          ? e.issues[0]
+          : e.suggested_doi
+            ? `candidate DOI: ${e.suggested_doi}`
+            : e.message || (e.registry ? `via ${e.registry}` : "");
+      lines.push(
+        `${icon}  ${palette.muted(`${e.file}:${e.line}`)} ${palette.accent(`[${e.status}]`)} ${palette.fg(e.key)}${detail ? ` — ${detail}` : ""}`
+      );
+    }
+    if (result.entries.length > limit) {
+      lines.push(palette.muted(`   ... and ${result.entries.length - limit} more entries (pass --json for full list).`));
+    }
+  }
+
+  renderInlineHeader(PKG.name, PKG.version, palette);
+  renderNoteBox("BibTeX Verification (Opt-In Online)", lines, palette);
+  renderOutro(palette.muted("Pass --json for raw machine-readable output."), palette);
+}
+
 async function main() {
   const rawArgs = process.argv.slice(2);
 
@@ -321,6 +370,48 @@ async function main() {
           const parsed = JSON.parse(res.stdout);
           const themeMode = await detectTheme("auto");
           renderPrettyCheckReport(parsed, createPalette(themeMode));
+        } catch {
+          process.stdout.write(res.stdout);
+        }
+      } else if (res.stdout) {
+        process.stdout.write(res.stdout);
+      }
+      process.exit(res.status ?? 1);
+    }
+
+    if (rawArgs[0] === "verify-bib") {
+      let wantJson = false;
+      let wantPretty = false;
+      let wantHelp = false;
+      const forwardArgs = [];
+      for (const a of rawArgs.slice(1)) {
+        if (a === "--json") wantJson = true;
+        else if (a === "--pretty" || a === "--human") wantPretty = true;
+        else {
+          if (a === "--help" || a === "-h") wantHelp = true;
+          forwardArgs.push(a);
+        }
+      }
+
+      const usePretty = wantHelp ? false : wantPretty ? true : wantJson ? false : Boolean(process.stdout.isTTY);
+      if (!usePretty) {
+        const res = spawnSync(process.execPath, [VERIFY_BIB_PATH, ...forwardArgs], {
+          stdio: "inherit",
+        });
+        process.exit(res.status ?? 1);
+      }
+
+      const res = spawnSync(process.execPath, [VERIFY_BIB_PATH, ...forwardArgs], {
+        encoding: "utf8",
+      });
+      if (res.stderr) {
+        process.stderr.write(res.stderr);
+      }
+      if (res.stdout && res.stdout.trim().startsWith("{")) {
+        try {
+          const parsed = JSON.parse(res.stdout);
+          const themeMode = await detectTheme("auto");
+          renderPrettyVerifyBibReport(parsed, createPalette(themeMode));
         } catch {
           process.stdout.write(res.stdout);
         }

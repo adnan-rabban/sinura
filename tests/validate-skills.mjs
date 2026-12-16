@@ -228,7 +228,7 @@ for (const res of EXPECTED_RESOURCES) {
   }
 }
 
-// 4. manuscript-guard.cjs presence & version sync
+// 4. manuscript-guard.cjs & verify-bib.cjs presence & version sync
 const guardRel = "skills/sinura/scripts/manuscript-guard.cjs";
 if (!fs.existsSync(path.join(ROOT, guardRel))) {
   errors.push(`Missing ${guardRel}`);
@@ -236,6 +236,16 @@ if (!fs.existsSync(path.join(ROOT, guardRel))) {
   const guardTxt = readText(guardRel);
   if (!guardTxt.includes(`(v${version})`) || !guardTxt.includes(`version: "${version}"`)) {
     errors.push(`Version mismatch in ${guardRel} (expected ${version})`);
+  }
+}
+
+const verifyBibRel = "skills/sinura/scripts/verify-bib.cjs";
+if (!fs.existsSync(path.join(ROOT, verifyBibRel))) {
+  errors.push(`Missing ${verifyBibRel}`);
+} else {
+  const vbTxt = readText(verifyBibRel);
+  if (!vbTxt.includes(`(v${version})`) || !vbTxt.includes(`const VERSION = "${version}"`)) {
+    errors.push(`Version mismatch in ${verifyBibRel} (expected ${version})`);
   }
 }
 

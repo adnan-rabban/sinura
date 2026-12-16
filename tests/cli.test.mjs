@@ -227,3 +227,32 @@ test("CLI --doctor recursively detects chapters/*.tex, .qmd, and .docx while ign
     assert.doesNotMatch(doc.stdout, /Markdown \(1 \.md\)/);
   });
 });
+
+test("CLI verify-bib --help and offline placeholder/no-DOI .bib run cleanly in JSON and --pretty modes", () => {
+  const help = runCli(["verify-bib", "--help"]);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /verify-bib\.cjs/);
+  assert.match(help.stdout, /--lookup-missing-doi/);
+
+  withTempDir((dir) => {
+    const bibFp = path.join(dir, "offline.bib");
+    fs.writeFileSync(
+      bibFp,
+      "@misc{NEEDED_01, title={Pending}}\n@book{local2024, author={Rahmawati, D.}, title={Pengantar}, year={2024}}\n",
+      "utf8"
+    );
+
+    const rJson = runCli(["verify-bib", bibFp, "--json"]);
+    assert.equal(rJson.status, 0);
+    const parsed = JSON.parse(rJson.stdout);
+    assert.equal(parsed.status, "PASS-WITH-UNVERIFIED");
+    assert.equal(parsed.summary.skipped_placeholder, 1);
+    assert.equal(parsed.summary.unverified_no_doi, 1);
+
+    const rPretty = runCli(["verify-bib", bibFp, "--pretty"]);
+    assert.equal(rPretty.status, 0);
+    assert.match(rPretty.stdout, /BibTeX Verification/);
+    assert.match(rPretty.stdout, /SKIPPED_PLACEHOLDER/);
+    assert.doesNotMatch(rPretty.stdout, /^\s*\{/);
+  });
+});

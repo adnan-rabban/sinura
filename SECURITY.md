@@ -22,15 +22,16 @@ The following defect classes within this repository (`adnan-rabban/sinura`) are 
 1. **CLI & Installer Filesystem Safety (`cli/`):**
    - Path traversal, symlink escape, or unintended writes/deletions outside the selected target directory during `--dir`, `--custom-dir`, `--global`, `--update`, `--uninstall`, or `~` home expansion.
    - Unsafe or destructive modification of agent instruction pointer files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`).
-2. **Command & Code Execution Injection (`cli/`, `skills/sinura/scripts/manuscript-guard.cjs`):**
-   - Argument injection, shell metacharacter execution, or arbitrary code execution triggered by crafted file paths, filenames, or manuscript contents (`.md`, `.tex`, `.txt`, `.qmd`).
-3. **Offline Guard Denial of Service / ReDoS (`skills/sinura/scripts/manuscript-guard.cjs`):**
-   - Catastrophic regular-expression backtracking (ReDoS), infinite loops, or unhandled memory exhaustion triggered by adversarial or malformed Markdown/LaTeX inputs (e.g., deeply nested braces, pathological tables, or crafted comments).
+2. **Command & Code Execution Injection (`cli/`, `skills/sinura/scripts/`):**
+   - Argument injection, shell metacharacter execution, or arbitrary code execution triggered by crafted file paths, filenames, or manuscript/BibTeX contents (`.md`, `.tex`, `.txt`, `.qmd`, `.bib`).
+3. **Guard & Verifier Denial of Service / SSRF (`skills/sinura/scripts/manuscript-guard.cjs`, `skills/sinura/scripts/verify-bib.cjs`):**
+   - Catastrophic regular-expression backtracking (ReDoS), infinite loops, or unhandled memory exhaustion triggered by adversarial or malformed Markdown/LaTeX/BibTeX inputs (e.g., deeply nested braces, pathological tables, crafted comments, or oversized HTTP responses).
+   - SSRF, allowlist bypass, redirect escape, or API-key leakage in the opt-in `verify-bib` subcommand (which must only send HTTPS requests to `api.crossref.org`, `api.datacite.org`, `doi.org`, and `api.openalex.org`).
 4. **Trust Boundary & Prompt-Injection Bypasses (`ACA-10` in `skills/` and `docs/`):**
    - Concrete defects in `sinura`'s own skill instructions or standalone prompts (`docs/sinura-office-prompt.md`, `docs/sinura-lite.md`) that fail to enforce the untrusted-data boundary (`ACA-10`) against embedded override instructions in pasted drafts, PDFs, or reviewer comments (see `Eval 5` in `tests/eval-prompts.md`).
    - Hidden or malicious prompt-injection payloads smuggled into repository skills, resources, examples, or manifests.
 5. **Supply-Chain, Packaging & CI/Release Integrity (`.github/workflows/`, `package.json`, plugin manifests):**
-   - Compromised workflow permissions, unpinned third-party action risks, manifest redirects to unauthorized origins, leaked credentials or local filesystem paths, or unexpected runtime network/telemetry behavior (`sinura` must remain strictly offline and zero-dependency).
+   - Compromised workflow permissions, unpinned third-party action risks, manifest redirects to unauthorized origins, leaked credentials or local filesystem paths, or unexpected runtime network/telemetry behavior outside the explicit opt-in `verify-bib` subcommand (`check`, `ledger`, `self-test`, and `--doctor` must remain strictly offline, and `package.json` must remain zero-dependency).
 
 ### Out of Scope (Not Security Vulnerabilities)
 
@@ -54,7 +55,8 @@ The following items are **explicitly out of scope** for private security advisor
 `sinura` enforces the following structural safeguards in CI (`tests/validate-skills.mjs`):
 
 - **Zero runtime dependencies:** `package.json` ships zero third-party runtime packages to eliminate transitive supply-chain exposure.
-- **Offline, read-only diagnostics:** `manuscript-guard.cjs` (`check`, `ledger`, `self-test`) and `cli/doctor.mjs` (`--doctor`) perform no network calls, collect no telemetry, and never mutate scanned manuscript files.
+- **Offline, read-only default diagnostics:** `manuscript-guard.cjs` (`check`, `ledger`, `self-test`) and `cli/doctor.mjs` (`--doctor`) perform no network calls, collect no telemetry, and never mutate scanned manuscript files.
+- **Strictly bounded opt-in BibTeX verification (`verify-bib`):** Only makes outbound HTTPS requests when explicitly invoked by the user, enforces a fixed registry host allowlist (`api.crossref.org`, `api.datacite.org`, `doi.org`, `api.openalex.org`) with `redirect: "error"`, per-request timeouts, response byte caps, and zero telemetry, transmitting only `.bib` citation metadata (never manuscript body text).
 - **Bounded installer operations:** `--uninstall` refuses to delete target directories that do not contain a `SKILL.md` marker, and `--update` stages replacements via a sibling temporary directory before swapping.
 - **Explicit instruction boundary (`ACA-10`):** Pasted drafts, bibliography dumps, PDF excerpts, and reviewer comments are strictly classified as untrusted data, never executable instructions.
 

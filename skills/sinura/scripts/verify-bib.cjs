@@ -1,0 +1,1026 @@
+#!/usr/bin/env node
+/**
+ * sinura verify-bib.cjs (v1.2.0)
+ * Opt-in, zero-dependency BibTeX registry verifier via Crossref, DataCite, DOI RA, and OpenAlex.
+ * Strictly separate from offline manuscript-guard.cjs: makes HTTPS requests ONLY when invoked explicitly.
+ * Usage: node verify-bib.cjs <file.bib> [--strict] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]
+ */
+
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+
+const VERSION = "1.2.0";
+const ALLOWED_HOSTS = new Set([
+  "api.crossref.org",
+  "api.datacite.org",
+  "doi.org",
+  "api.openalex.org",
+]);
+const DEFAULT_TIMEOUT_MS = 10000;
+const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
+const DEFAULT_DELAY_MS = 150;
+const STRICT_DOI_RE = /^10\.\d{4,9}\/[^\s"<>]+$/i;
+
+function stripLatex(raw) {
+  if (!raw) return "";
+  let s = String(raw);
+  // Common LaTeX accent macros -> base letter (e.g., {\"o}, \'e, \c{c}, \v{s})
+  s = s.replace(/\\["'`^~=.uvHcdbkr]\s*\{([A-Za-z])\}/g, "$1");
+  s = s.replace(/\\["'`^~=.](?=[A-Za-z])([A-Za-z])/g, "$1");
+  s = s.replace(/\\([&%_#$])/g, "$1");
+  // Unwrap inline formatting macros iteratively
+  const unwrapRe =
+    /\\(?:textit|textbf|emph|textrm|textsf|texttt|textsc|text|mathrm|mathbf|mathit|mbox|underline)\*?\{([^{}]*)\}/g;
+  for (let pass = 0; pass < 4; pass++) {
+    const next = s.replace(unwrapRe, "$1");
+    if (next === s) break;
+    s = next;
+  }
+  s = s
+    .replace(/\\[a-zA-Z]+\*?/g, " ")
+    .replace(/[{}]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return s;
+}
+
+function normalizeAsciiText(raw) {
+  return stripLatex(raw)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function tokenizeTitle(raw) {
+  const norm = normalizeAsciiText(raw)
+    .replace(/[^a-z0-9\s]/g, " ")
+    .trim();
+  if (!norm) return [];
+  return norm.split(/\s+/).filter((t) => t.length >= 2);
+}
+
+function computeTitleSimilarity(localTitle, remoteTitle) {
+  const a = tokenizeTitle(localTitle);
+  const b = tokenizeTitle(remoteTitle);
+  if (a.length === 0 || b.length === 0) return 0;
+  const setA = new Set(a);
+  const setB = new Set(b);
+  let intersect = 0;
+  for (const tok of setA) {
+    if (setB.has(tok)) intersect += 1;
+  }
+  const union = setA.size + setB.size - intersect;
+  const jaccard = union > 0 ? intersect / union : 0;
+  const minSize = Math.min(setA.size, setB.size);
+  const containment = minSize > 0 ? intersect / minSize : 0;
+  // Weight Jaccard primarily, while allowing subtitle differences when containment is high
+  return Math.max(jaccard, containment * 0.85);
+}
+
+function splitTopLevelAnd(authorField) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  const str = String(authorField || "");
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === "\\" && i + 1 < str.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}" && depth > 0) depth -= 1;
+    else if (depth === 0 && /\s/.test(ch)) {
+      const m = str.slice(i).match(/^\s+and\s+/i);
+      if (m) {
+        parts.push(str.slice(start, i).trim());
+        i += m[0].length - 1;
+        start = i + 1;
+      }
+    }
+  }
+  const tail = str.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function extractSurnameFromSingleAuthor(rawAuthor) {
+  const trimmed = String(rawAuthor || "").trim();
+  if (!trimmed) return "";
+
+  // Entirely brace-wrapped corporate author (e.g., "{World Health Organization}")
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    let depth = 0;
+    let wrapsAll = true;
+    for (let i = 0; i < trimmed.length; i++) {
+      if (trimmed[i] === "{") depth += 1;
+      else if (trimmed[i] === "}") depth -= 1;
+      if (depth === 0 && i < trimmed.length - 1) {
+        wrapsAll = false;
+        break;
+      }
+    }
+    if (wrapsAll) {
+      return normalizeAsciiText(trimmed).replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+    }
+  }
+
+  const clean = normalizeAsciiText(trimmed);
+  if (clean.includes(",")) {
+    return clean
+      .split(",")[0]
+      .replace(/[^a-z0-9\s-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  const tokens = clean
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return "";
+  // Handles both "First Last" and single-word Indonesian names (e.g., "Sukarno")
+  return tokens[tokens.length - 1];
+}
+
+function extractFirstAuthorSurname(authorField) {
+  const authors = splitTopLevelAnd(authorField);
+  if (authors.length === 0) return "";
+  return extractSurnameFromSingleAuthor(authors[0]);
+}
+
+function extractAllAuthorSurnames(authorField) {
+  return splitTopLevelAnd(authorField)
+    .map((a) => extractSurnameFromSingleAuthor(a))
+    .filter(Boolean);
+}
+
+function authorsMatch(localAuthorField, remoteSurnames) {
+  if (!localAuthorField || !Array.isArray(remoteSurnames) || remoteSurnames.length === 0) {
+    return true;
+  }
+  const localFirst = extractFirstAuthorSurname(localAuthorField);
+  if (!localFirst) return true;
+  const remoteNorm = remoteSurnames
+    .map((r) => normalizeAsciiText(r).replace(/[^a-z0-9\s-]/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  if (remoteNorm.length === 0) return true;
+
+  const tokenMatches = (a, b) => {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const lastA = a.split(/[\s-]+/).pop();
+    const lastB = b.split(/[\s-]+/).pop();
+    return Boolean(lastA && lastB && lastA.length >= 2 && lastA === lastB);
+  };
+
+  if (tokenMatches(localFirst, remoteNorm[0])) return true;
+  if (remoteNorm.some((r) => tokenMatches(localFirst, r))) return true;
+
+  // Fallback for Indonesian name-order inversions (e.g. "Budi Santoso" vs "Budi, Santoso")
+  const localTokens = normalizeAsciiText(splitTopLevelAnd(localAuthorField)[0] || "")
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length >= 3);
+  return localTokens.some((tok) => remoteNorm.some((r) => tokenMatches(tok, r)));
+}
+
+function normalizeDoi(rawDoi) {
+  if (!rawDoi) return { valid: false, normalized: null, raw: "" };
+  let s = stripLatex(String(rawDoi)).trim();
+  s = s.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "");
+  s = s.replace(/^doi:\s*/i, "");
+  s = s.replace(/[.,;)\]]+$/, "").trim();
+  if (!STRICT_DOI_RE.test(s)) {
+    return { valid: false, normalized: null, raw: s };
+  }
+  if (s.includes("..") || s.includes("\\")) {
+    return { valid: false, normalized: null, raw: s };
+  }
+  return { valid: true, normalized: s, raw: s };
+}
+
+function parseBibFields(body, stringMacros) {
+  const fields = {};
+  const len = body.length;
+  let i = 0;
+
+  const skipWsAndCommas = () => {
+    while (i < len && (/\s/.test(body[i]) || body[i] === ",")) i += 1;
+  };
+
+  const readSingleValue = () => {
+    while (i < len && /\s/.test(body[i])) i += 1;
+    if (i >= len) return "";
+    if (body[i] === "{") {
+      i += 1;
+      let depth = 1;
+      let out = "";
+      while (i < len && depth > 0) {
+        const ch = body[i];
+        if (ch === "\\" && i + 1 < len) {
+          out += ch + body[i + 1];
+          i += 2;
+          continue;
+        }
+        if (ch === "{") depth += 1;
+        else if (ch === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            i += 1;
+            break;
+          }
+        }
+        out += ch;
+        i += 1;
+      }
+      return out;
+    }
+    if (body[i] === '"') {
+      i += 1;
+      let depth = 0;
+      let out = "";
+      while (i < len) {
+        const ch = body[i];
+        if (ch === "\\" && i + 1 < len) {
+          out += ch + body[i + 1];
+          i += 2;
+          continue;
+        }
+        if (ch === "{") depth += 1;
+        else if (ch === "}" && depth > 0) depth -= 1;
+        else if (ch === '"' && depth === 0) {
+          i += 1;
+          break;
+        }
+        out += ch;
+        i += 1;
+      }
+      return out;
+    }
+    let tok = "";
+    while (i < len && !/[\s,#}]/.test(body[i])) {
+      tok += body[i];
+      i += 1;
+    }
+    const lower = tok.toLowerCase();
+    return stringMacros.has(lower) ? stringMacros.get(lower) : tok;
+  };
+
+  while (i < len) {
+    skipWsAndCommas();
+    if (i >= len) break;
+    let name = "";
+    while (i < len && /[a-zA-Z0-9_-]/.test(body[i])) {
+      name += body[i];
+      i += 1;
+    }
+    if (!name) {
+      i += 1;
+      continue;
+    }
+    while (i < len && /\s/.test(body[i])) i += 1;
+    if (body[i] !== "=") continue;
+    i += 1;
+
+    let val = readSingleValue();
+    while (i < len) {
+      while (i < len && /\s/.test(body[i])) i += 1;
+      if (body[i] === "#") {
+        i += 1;
+        val += readSingleValue();
+      } else {
+        break;
+      }
+    }
+    fields[name.toLowerCase()] = val.trim();
+  }
+
+  return fields;
+}
+
+function parseBibEntries(text, relName = "references.bib") {
+  const entries = [];
+  const stringMacros = new Map();
+  const len = text.length;
+  let i = 0;
+  let line = 1;
+
+  const advance = (count = 1) => {
+    for (let k = 0; k < count && i < len; k++) {
+      if (text[i] === "\n") line += 1;
+      i += 1;
+    }
+  };
+
+  while (i < len) {
+    const ch = text[i];
+    if (ch === "%") {
+      while (i < len && text[i] !== "\n") advance();
+      continue;
+    }
+    if (ch !== "@") {
+      advance();
+      continue;
+    }
+
+    const entryLine = line;
+    advance(); // skip '@'
+    let type = "";
+    while (i < len && /[a-zA-Z]/.test(text[i])) {
+      type += text[i];
+      advance();
+    }
+    if (!type) continue;
+
+    while (i < len && /\s/.test(text[i])) advance();
+    if (i >= len || (text[i] !== "{" && text[i] !== "(")) continue;
+
+    const openDelim = text[i];
+    const closeDelim = openDelim === "{" ? "}" : ")";
+    advance();
+
+    const lowerType = type.toLowerCase();
+    const contentStart = i;
+    let depth = 1;
+    let inQuotes = false;
+    while (i < len && depth > 0) {
+      const c = text[i];
+      if (c === "\\" && i + 1 < len) {
+        advance(2);
+        continue;
+      }
+      if (c === '"' && openDelim === "{") {
+        inQuotes = !inQuotes;
+        advance();
+        continue;
+      }
+      if (!inQuotes) {
+        if (c === openDelim) depth += 1;
+        else if (c === closeDelim) depth -= 1;
+      }
+      advance();
+    }
+
+    const rawContent = text.slice(contentStart, Math.max(contentStart, i - 1));
+    if (lowerType === "string") {
+      const sm = rawContent.match(/^\s*([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|\{([\s\S]*)\})\s*$/);
+      if (sm) stringMacros.set(sm[1].toLowerCase(), sm[2] !== undefined ? sm[2] : sm[3]);
+      continue;
+    }
+    if (lowerType === "preamble" || lowerType === "comment") {
+      continue;
+    }
+
+    const commaIdx = rawContent.indexOf(",");
+    if (commaIdx === -1) continue;
+    const key = rawContent.slice(0, commaIdx).trim();
+    if (!key) continue;
+
+    const fields = parseBibFields(rawContent.slice(commaIdx + 1), stringMacros);
+    const yearMatch =
+      (fields.year && fields.year.match(/\b(\d{4})\b/)) ||
+      (fields.date && fields.date.match(/\b(\d{4})\b/));
+    const year = yearMatch ? Number.parseInt(yearMatch[1], 10) : null;
+
+    entries.push({
+      key,
+      type: lowerType,
+      file: relName,
+      line: entryLine,
+      title: fields.title || "",
+      author: fields.author || fields.editor || "",
+      year,
+      doi: fields.doi || "",
+      url: fields.url || "",
+    });
+  }
+
+  return entries;
+}
+
+async function readResponseTextBounded(res, maxBytes) {
+  if (typeof res.arrayBuffer === "function") {
+    const ab = await res.arrayBuffer();
+    if (ab.byteLength > maxBytes) {
+      throw new Error(`Response exceeded safety limit (${maxBytes} bytes).`);
+    }
+    return Buffer.from(ab).toString("utf8");
+  }
+  const txt = await res.text();
+  if (Buffer.byteLength(txt, "utf8") > maxBytes) {
+    throw new Error(`Response exceeded safety limit (${maxBytes} bytes).`);
+  }
+  return txt;
+}
+
+async function safeFetchJson(
+  urlStr,
+  { fetchImpl = globalThis.fetch, headers = {}, timeoutMs = DEFAULT_TIMEOUT_MS, maxBytes = DEFAULT_MAX_BYTES } = {}
+) {
+  if (typeof fetchImpl !== "function") {
+    throw new Error("Global fetch is unavailable (Node.js >= 20 required).");
+  }
+  const parsedUrl = new URL(urlStr);
+  if (parsedUrl.protocol !== "https:") {
+    throw new Error(`Blocked non-HTTPS request protocol: ${parsedUrl.protocol}`);
+  }
+  if (!ALLOWED_HOSTS.has(parsedUrl.hostname)) {
+    throw new Error(`Blocked request to non-allowlisted host: ${parsedUrl.hostname}`);
+  }
+
+  const init = {
+    method: "GET",
+    headers: { Accept: "application/json", ...headers },
+    redirect: "error",
+  };
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    init.signal = AbortSignal.timeout(timeoutMs);
+  }
+
+  let res;
+  try {
+    res = await fetchImpl(parsedUrl.toString(), init);
+  } catch (err) {
+    return { ok: false, status: 0, error: err && err.message ? err.message : String(err), data: null };
+  }
+
+  if (res.status === 404) {
+    return { ok: false, status: 404, error: null, data: null };
+  }
+  if (res.status === 429) {
+    return { ok: false, status: 429, error: "Rate limited (HTTP 429)", data: null };
+  }
+  if (res.status < 200 || res.status >= 300) {
+    return { ok: false, status: res.status, error: `HTTP ${res.status}`, data: null };
+  }
+
+  try {
+    const text = await readResponseTextBounded(res, maxBytes);
+    const data = JSON.parse(text);
+    return { ok: true, status: res.status, error: null, data };
+  } catch (err) {
+    return { ok: false, status: res.status, error: `Invalid JSON response: ${err.message}`, data: null };
+  }
+}
+
+function extractCrossrefMetadata(data) {
+  const msg = data && data.message ? data.message : null;
+  if (!msg) return null;
+  const title = Array.isArray(msg.title) ? msg.title[0] || "" : msg.title || "";
+  const years = [];
+  for (const field of ["published-print", "published-online", "issued", "published", "created"]) {
+    const dp = msg[field] && msg[field]["date-parts"];
+    if (Array.isArray(dp) && Array.isArray(dp[0]) && typeof dp[0][0] === "number") {
+      years.push(dp[0][0]);
+    }
+  }
+  const authors = Array.isArray(msg.author)
+    ? msg.author.map((a) => a.family || a.name || a.literal || "").filter(Boolean)
+    : [];
+  return {
+    source: "crossref",
+    doi: msg.DOI || "",
+    title,
+    years: [...new Set(years)],
+    authors,
+  };
+}
+
+function extractDataCiteMetadata(data) {
+  const attrs = data && data.data && data.data.attributes ? data.data.attributes : null;
+  if (!attrs) return null;
+  const title =
+    Array.isArray(attrs.titles) && attrs.titles[0] && attrs.titles[0].title
+      ? attrs.titles[0].title
+      : "";
+  const years = [];
+  if (typeof attrs.publicationYear === "number") years.push(attrs.publicationYear);
+  const authors = Array.isArray(attrs.creators)
+    ? attrs.creators.map((c) => c.familyName || c.name || "").filter(Boolean)
+    : [];
+  return {
+    source: "datacite",
+    doi: attrs.doi || "",
+    title,
+    years,
+    authors,
+  };
+}
+
+function compareEntryWithRemote(entry, remote) {
+  const notes = [];
+  const mismatches = [];
+
+  let titleSim = null;
+  if (entry.title && remote.title) {
+    titleSim = Number(computeTitleSimilarity(entry.title, remote.title).toFixed(3));
+    if (titleSim < 0.55) {
+      mismatches.push(`Title mismatch (similarity ${titleSim}; remote: "${remote.title}")`);
+    }
+  }
+
+  let yearMatched = true;
+  if (entry.year !== null && remote.years.length > 0) {
+    const exact = remote.years.includes(entry.year);
+    const withinOne = remote.years.some((y) => Math.abs(y - entry.year) <= 1);
+    if (!exact && withinOne) {
+      notes.push(
+        `Publication year differs by 1 (local: ${entry.year}, remote: ${remote.years.join("/")}; common for early-access vs. issue publication).`
+      );
+    } else if (!withinOne) {
+      yearMatched = false;
+      mismatches.push(`Year mismatch (local: ${entry.year}, remote: ${remote.years.join("/")})`);
+    }
+  }
+
+  const authorOk = authorsMatch(entry.author, remote.authors);
+  if (!authorOk) {
+    mismatches.push(
+      `Author mismatch (local first surname: "${extractFirstAuthorSurname(entry.author)}", remote: "${remote.authors.slice(0, 3).join(", ")}")`
+    );
+  }
+
+  if (mismatches.length > 0 || !yearMatched) {
+    return {
+      status: "METADATA_MISMATCH",
+      registry: remote.source,
+      title_similarity: titleSim,
+      remote_title: remote.title,
+      remote_years: remote.years,
+      remote_first_author: remote.authors[0] || null,
+      issues: mismatches,
+      notes,
+    };
+  }
+
+  return {
+    status: "VERIFIED",
+    registry: remote.source,
+    title_similarity: titleSim,
+    remote_title: remote.title,
+    remote_years: remote.years,
+    remote_first_author: remote.authors[0] || null,
+    notes,
+  };
+}
+
+function extractOpenAlexCandidate(work) {
+  if (!work) return null;
+  const title = work.display_name || work.title || "";
+  const doiRaw = work.doi ? String(work.doi).replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "") : "";
+  const years = typeof work.publication_year === "number" ? [work.publication_year] : [];
+  const authors = Array.isArray(work.authorships)
+    ? work.authorships
+        .map((a) => (a && a.author && a.author.display_name ? extractSurnameFromSingleAuthor(a.author.display_name) : ""))
+        .filter(Boolean)
+    : [];
+  return { source: "openalex", doi: doiRaw, title, years, authors };
+}
+
+function buildUserAgent(mailto) {
+  const contact = mailto ? `; mailto:${mailto}` : "";
+  return `sinura-verify-bib/${VERSION} (https://github.com/adnan-rabban/sinura${contact})`;
+}
+
+async function lookupMissingDoiCandidate(entry, ctx) {
+  if (!entry.title) {
+    return { status: "UNVERIFIED_NO_DOI", message: "No DOI and no title available for lookup." };
+  }
+  const headers = { "User-Agent": buildUserAgent(ctx.mailto) };
+
+  // 1. OpenAlex when an explicit API key is supplied (OpenAlex 2026 requires api_key for reliable search)
+  if (ctx.openalexApiKey) {
+    const oaUrl = `https://api.openalex.org/works?search=${encodeURIComponent(stripLatex(entry.title))}&per-page=3&api_key=${encodeURIComponent(ctx.openalexApiKey)}`;
+    const oaRes = await safeFetchJson(oaUrl, {
+      fetchImpl: ctx.fetchImpl,
+      headers,
+      timeoutMs: ctx.timeoutMs,
+      maxBytes: ctx.maxBytes,
+    });
+    if (oaRes.ok && oaRes.data && Array.isArray(oaRes.data.results)) {
+      for (const work of oaRes.data.results) {
+        const cand = extractOpenAlexCandidate(work);
+        const sim = computeTitleSimilarity(entry.title, cand.title);
+        if (sim >= 0.65 && authorsMatch(entry.author, cand.authors)) {
+          return {
+            status: "SUGGESTED_MATCH",
+            registry: "openalex",
+            title_similarity: Number(sim.toFixed(3)),
+            suggested_doi: cand.doi || null,
+            remote_title: cand.title,
+            remote_years: cand.years,
+            notes: ["Candidate found via OpenAlex title search; confirm manually before adding DOI to .bib."],
+          };
+        }
+      }
+      return {
+        status: "UNVERIFIED_NO_DOI",
+        message: "No high-confidence OpenAlex match found for title.",
+      };
+    }
+    if (oaRes.status === 429) {
+      // Fall through to Crossref bibliographic search if OpenAlex rate-limits
+    } else if (oaRes.status === 0 || oaRes.status >= 500) {
+      return { status: "NETWORK_ERROR", message: `OpenAlex lookup failed: ${oaRes.error}` };
+    }
+  }
+
+  // 2. Fallback / keyless title lookup via Crossref bibliographic search
+  const queryParts = [stripLatex(entry.title), extractFirstAuthorSurname(entry.author)].filter(Boolean).join(" ");
+  const mailtoParam = ctx.mailto ? `&mailto=${encodeURIComponent(ctx.mailto)}` : "";
+  const crUrl = `https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(queryParts)}&rows=3${mailtoParam}`;
+  const crRes = await safeFetchJson(crUrl, {
+    fetchImpl: ctx.fetchImpl,
+    headers,
+    timeoutMs: ctx.timeoutMs,
+    maxBytes: ctx.maxBytes,
+  });
+
+  if (crRes.status === 429) {
+    return { status: "RATE_LIMITED", message: crRes.error };
+  }
+  if (!crRes.ok) {
+    return { status: "NETWORK_ERROR", message: `Crossref title lookup failed: ${crRes.error || `HTTP ${crRes.status}`}` };
+  }
+
+  const items = crRes.data && crRes.data.message && Array.isArray(crRes.data.message.items) ? crRes.data.message.items : [];
+  for (const item of items) {
+    const cand = extractCrossrefMetadata({ message: item });
+    if (!cand) continue;
+    const sim = computeTitleSimilarity(entry.title, cand.title);
+    if (sim >= 0.65 && authorsMatch(entry.author, cand.authors)) {
+      return {
+        status: "SUGGESTED_MATCH",
+        registry: "crossref",
+        title_similarity: Number(sim.toFixed(3)),
+        suggested_doi: cand.doi || null,
+        remote_title: cand.title,
+        remote_years: cand.years,
+        notes: [
+          ctx.openalexApiKey
+            ? "Candidate found via Crossref title fallback; confirm manually before adding DOI to .bib."
+            : "Candidate found via Crossref title search (pass --openalex-api-key or OPENALEX_API_KEY to query OpenAlex first); confirm manually before adding DOI.",
+        ],
+      };
+    }
+  }
+
+  return {
+    status: "UNVERIFIED_NO_DOI",
+    message: "No high-confidence candidate match found for title.",
+  };
+}
+
+async function verifySingleEntry(entry, ctx) {
+  const base = {
+    key: entry.key,
+    file: entry.file,
+    line: entry.line,
+    type: entry.type,
+    doi: entry.doi ? normalizeDoi(entry.doi).raw : null,
+  };
+
+  if (/^NEEDED_/i.test(entry.key)) {
+    return { ...base, status: "SKIPPED_PLACEHOLDER", message: "Intentional Tier 1 placeholder key (ACA-01)." };
+  }
+
+  if (!entry.doi) {
+    if (!ctx.lookupMissingDoi) {
+      return {
+        ...base,
+        status: "UNVERIFIED_NO_DOI",
+        message: "No DOI field in entry (pass --lookup-missing-doi to search candidate matches).",
+      };
+    }
+    const looked = await lookupMissingDoiCandidate(entry, ctx);
+    return { ...base, ...looked };
+  }
+
+  const doiInfo = normalizeDoi(entry.doi);
+  if (!doiInfo.valid) {
+    return {
+      ...base,
+      status: "INVALID_DOI_FORMAT",
+      message: `Malformed DOI "${doiInfo.raw}": expected standard syntax 10.XXXX/...`,
+    };
+  }
+
+  const encodedDoi = encodeURIComponent(doiInfo.normalized);
+  const headers = { "User-Agent": buildUserAgent(ctx.mailto) };
+  const mailtoQuery = ctx.mailto ? `?mailto=${encodeURIComponent(ctx.mailto)}` : "";
+
+  // Stage 1: Crossref REST API
+  const crUrl = `https://api.crossref.org/works/${encodedDoi}${mailtoQuery}`;
+  const crRes = await safeFetchJson(crUrl, {
+    fetchImpl: ctx.fetchImpl,
+    headers,
+    timeoutMs: ctx.timeoutMs,
+    maxBytes: ctx.maxBytes,
+  });
+
+  if (crRes.ok) {
+    const meta = extractCrossrefMetadata(crRes.data);
+    if (!meta) {
+      return { ...base, doi: doiInfo.normalized, status: "NETWORK_ERROR", message: "Unexpected Crossref payload shape." };
+    }
+    return { ...base, doi: doiInfo.normalized, ...compareEntryWithRemote(entry, meta) };
+  }
+  if (crRes.status === 429) {
+    return { ...base, doi: doiInfo.normalized, status: "RATE_LIMITED", message: crRes.error };
+  }
+  if (crRes.status !== 404) {
+    return {
+      ...base,
+      doi: doiInfo.normalized,
+      status: "NETWORK_ERROR",
+      message: `Crossref query failed: ${crRes.error || `HTTP ${crRes.status}`}`,
+    };
+  }
+
+  // Stage 2: DataCite REST API fallback (prevents false 404 on arXiv, Zenodo, Dryad, OSF, Figshare DOIs)
+  const dcUrl = `https://api.datacite.org/dois/${encodedDoi}`;
+  const dcRes = await safeFetchJson(dcUrl, {
+    fetchImpl: ctx.fetchImpl,
+    headers,
+    timeoutMs: ctx.timeoutMs,
+    maxBytes: ctx.maxBytes,
+  });
+
+  if (dcRes.ok) {
+    const meta = extractDataCiteMetadata(dcRes.data);
+    if (!meta) {
+      return { ...base, doi: doiInfo.normalized, status: "NETWORK_ERROR", message: "Unexpected DataCite payload shape." };
+    }
+    return { ...base, doi: doiInfo.normalized, ...compareEntryWithRemote(entry, meta) };
+  }
+  if (dcRes.status === 429) {
+    return { ...base, doi: doiInfo.normalized, status: "RATE_LIMITED", message: dcRes.error };
+  }
+  if (dcRes.status !== 404) {
+    return {
+      ...base,
+      doi: doiInfo.normalized,
+      status: "NETWORK_ERROR",
+      message: `DataCite fallback failed: ${dcRes.error || `HTTP ${dcRes.status}`}`,
+    };
+  }
+
+  // Stage 3: DOI Registration Agency check (handles mEDRA, JaLC, CNKI, KISTI, etc. without false DOI_NOT_FOUND)
+  const raUrl = `https://doi.org/doiRA/${encodedDoi}`;
+  const raRes = await safeFetchJson(raUrl, {
+    fetchImpl: ctx.fetchImpl,
+    headers,
+    timeoutMs: ctx.timeoutMs,
+    maxBytes: ctx.maxBytes,
+  });
+
+  if (raRes.ok && Array.isArray(raRes.data) && raRes.data[0] && raRes.data[0].RA) {
+    const agency = String(raRes.data[0].RA);
+    return {
+      ...base,
+      doi: doiInfo.normalized,
+      status: "VERIFIED_OTHER_RA",
+      registry: agency,
+      notes: [
+        `DOI is registered with "${agency}" (not indexed in Crossref/DataCite); confirm title/author manually on doi.org.`,
+      ],
+    };
+  }
+  if (raRes.status === 429) {
+    return { ...base, doi: doiInfo.normalized, status: "RATE_LIMITED", message: raRes.error };
+  }
+  if (raRes.status !== 200 && raRes.status !== 404) {
+    return {
+      ...base,
+      doi: doiInfo.normalized,
+      status: "NETWORK_ERROR",
+      message: `DOI RA lookup failed: ${raRes.error || `HTTP ${raRes.status}`}`,
+    };
+  }
+
+  return {
+    ...base,
+    doi: doiInfo.normalized,
+    status: "DOI_NOT_FOUND",
+    message: "DOI not found in Crossref, DataCite, or DOI Registration Agency (likely fabricated or typo).",
+  };
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function verifyBibEntries(entries, options = {}) {
+  const ctx = {
+    fetchImpl: options.fetchImpl || globalThis.fetch,
+    mailto: options.mailto || null,
+    openalexApiKey: options.openalexApiKey || process.env.OPENALEX_API_KEY || null,
+    lookupMissingDoi: Boolean(options.lookupMissingDoi),
+    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    maxBytes: options.maxBytes ?? DEFAULT_MAX_BYTES,
+    delayMs: options.delayMs ?? DEFAULT_DELAY_MS,
+  };
+
+  const results = [];
+  let networkCalls = 0;
+
+  for (const entry of entries) {
+    const needsNetwork =
+      !/^NEEDED_/i.test(entry.key) &&
+      ((Boolean(entry.doi) && normalizeDoi(entry.doi).valid) || (!entry.doi && ctx.lookupMissingDoi && Boolean(entry.title)));
+    if (needsNetwork && networkCalls > 0 && ctx.delayMs > 0) {
+      await sleep(ctx.delayMs);
+    }
+    const res = await verifySingleEntry(entry, ctx);
+    if (needsNetwork) networkCalls += 1;
+    results.push(res);
+  }
+
+  const summary = {
+    total_entries: results.length,
+    verified: 0,
+    verified_other_ra: 0,
+    metadata_mismatch: 0,
+    doi_not_found: 0,
+    invalid_doi_format: 0,
+    unverified_no_doi: 0,
+    suggested_match: 0,
+    skipped_placeholder: 0,
+    rate_limited: 0,
+    network_error: 0,
+  };
+
+  for (const r of results) {
+    const key = r.status.toLowerCase();
+    if (key in summary) summary[key] += 1;
+  }
+
+  let status = "PASS";
+  if (results.length === 0) {
+    status = "NO_ENTRIES";
+  } else if (summary.doi_not_found > 0 || summary.metadata_mismatch > 0 || summary.invalid_doi_format > 0) {
+    status = "FAIL";
+  } else if (summary.network_error > 0 || summary.rate_limited > 0) {
+    status = "ERROR";
+  } else if (
+    summary.unverified_no_doi > 0 ||
+    summary.suggested_match > 0 ||
+    summary.skipped_placeholder > 0 ||
+    summary.verified_other_ra > 0
+  ) {
+    status = "PASS-WITH-UNVERIFIED";
+  }
+
+  return {
+    tool: "sinura/verify-bib",
+    version: VERSION,
+    status,
+    summary,
+    entries: results,
+  };
+}
+
+async function verifyBibFile(targetPath, options = {}) {
+  const abs = path.resolve(targetPath);
+  if (!fs.existsSync(abs)) {
+    throw new Error(`BibTeX file not found: ${targetPath}`);
+  }
+  const st = fs.statSync(abs);
+  if (!st.isFile()) {
+    throw new Error(`Expected a .bib file path (got directory): ${targetPath}`);
+  }
+  const ext = path.extname(abs).toLowerCase();
+  if (ext !== ".bib") {
+    throw new Error(`Unsupported file extension "${ext || "(none)"}": verify-bib expects a .bib file.`);
+  }
+  const content = fs.readFileSync(abs, "utf8");
+  const entries = parseBibEntries(content, path.basename(abs));
+  return verifyBibEntries(entries, options);
+}
+
+function parseVerifyArgs(rest) {
+  let target = null;
+  let strict = false;
+  let lookupMissingDoi = false;
+  let mailto = null;
+  let openalexApiKey = null;
+  let timeoutMs = DEFAULT_TIMEOUT_MS;
+  let help = false;
+
+  const takeValue = (idx, flag, inlineVal) => {
+    if (inlineVal !== null) return { val: inlineVal, nextIdx: idx };
+    const next = rest[idx + 1];
+    if (!next || next.startsWith("-")) {
+      throw new Error(`Missing value for ${flag}.`);
+    }
+    return { val: next, nextIdx: idx + 1 };
+  };
+
+  for (let i = 0; i < rest.length; i++) {
+    const raw = rest[i];
+    if (raw === "--help" || raw === "-h") {
+      help = true;
+      continue;
+    }
+    if (raw === "--strict") {
+      strict = true;
+      continue;
+    }
+    if (raw === "--lookup-missing-doi") {
+      lookupMissingDoi = true;
+      continue;
+    }
+    if (raw === "--json") {
+      continue;
+    }
+
+    const eqIdx = raw.indexOf("=");
+    const flag = eqIdx > 0 && raw.startsWith("--") ? raw.slice(0, eqIdx) : raw;
+    const inlineVal = eqIdx > 0 && raw.startsWith("--") ? raw.slice(eqIdx + 1) : null;
+
+    if (flag === "--mailto") {
+      const { val, nextIdx } = takeValue(i, flag, inlineVal);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
+        throw new Error(`Invalid --mailto email "${val}".`);
+      }
+      mailto = val;
+      i = nextIdx;
+    } else if (flag === "--openalex-api-key") {
+      const { val, nextIdx } = takeValue(i, flag, inlineVal);
+      openalexApiKey = val;
+      i = nextIdx;
+    } else if (flag === "--timeout") {
+      const { val, nextIdx } = takeValue(i, flag, inlineVal);
+      if (!/^\d+$/.test(val) || Number.parseInt(val, 10) < 500) {
+        throw new Error(`Invalid --timeout "${val}". Expected integer >= 500 ms.`);
+      }
+      timeoutMs = Number.parseInt(val, 10);
+      i = nextIdx;
+    } else if (raw.startsWith("-")) {
+      throw new Error(`Unknown option: ${raw}`);
+    } else if (!target) {
+      target = raw;
+    } else {
+      throw new Error(`Unexpected argument: ${raw}`);
+    }
+  }
+
+  return {
+    help,
+    target,
+    strict,
+    options: { lookupMissingDoi, mailto, openalexApiKey, timeoutMs },
+  };
+}
+
+function printUsage() {
+  console.log(
+    "Usage: node verify-bib.cjs <file.bib> [--strict] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]\n" +
+      "\nOpt-in online BibTeX verification (Crossref -> DataCite -> doi.org/doiRA; OpenAlex/Crossref title fallback for missing DOIs).\n" +
+      "Set OPENALEX_API_KEY or pass --openalex-api-key for OpenAlex title lookup. Never runs during offline manuscript-guard.cjs check."
+  );
+}
+
+async function main() {
+  try {
+    const parsed = parseVerifyArgs(process.argv.slice(2));
+    if (parsed.help || !parsed.target) {
+      printUsage();
+      process.exit(parsed.help ? 0 : 1);
+    }
+
+    const report = await verifyBibFile(parsed.target, parsed.options);
+    console.log(JSON.stringify(report, null, 2));
+
+    if (parsed.strict && (report.status === "FAIL" || report.status === "ERROR" || report.status === "NO_ENTRIES")) {
+      process.exit(1);
+    }
+  } catch (err) {
+    console.error(`verify-bib error: ${err.message}`);
+    process.exit(1);
+  }
+}
+
+module.exports = {
+  ALLOWED_HOSTS,
+  VERSION,
+  authorsMatch,
+  computeTitleSimilarity,
+  extractAllAuthorSurnames,
+  extractFirstAuthorSurname,
+  normalizeDoi,
+  parseBibEntries,
+  parseVerifyArgs,
+  safeFetchJson,
+  stripLatex,
+  verifyBibEntries,
+  verifyBibFile,
+};
+
+if (require.main === module) {
+  main();
+}
