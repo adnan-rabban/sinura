@@ -61,6 +61,7 @@ test("LaTeX abstract preserves words inside \\textbf, \\textit, \\emph and ignor
       "\\end{abstract}",
     ].join("\n");
     fs.writeFileSync(fp, tex, "utf8");
+    fs.writeFileSync(path.join(dir, "refs.bib"), "@article{smith2024, title={T}, author={A}, year={2024}}\n", "utf8");
     const res = runGuard(["check", fp]);
     assert.equal(res.status, 0);
     assert.equal(res.json.abstracts.length, 1);
@@ -77,6 +78,7 @@ test("LaTeX abstract handles nested formatting braces like \\textbf{Model \\text
     // 3 + 148 = 151 words
     const tex = `\\begin{abstract}\n\\textbf{Model \\textit{deep learning}} ${filler}\n\\end{abstract}\n`;
     fs.writeFileSync(fp, tex, "utf8");
+    fs.writeFileSync(path.join(dir, "refs.bib"), "@article{smith2024, title={T}, author={A}, year={2024}}\n", "utf8");
     const res = runGuard(["check", fp]);
     assert.equal(res.json.abstracts.length, 1);
     assert.equal(res.json.abstracts[0].words, 151);
@@ -155,6 +157,7 @@ test("LaTeX ignores % comments and verbatim/lstlisting blocks for \\hline and \\
       "Lihat Persamaan~\\ref{eq:commented}.",
     ].join("\n");
     fs.writeFileSync(fp, tex, "utf8");
+    fs.writeFileSync(path.join(dir, "refs.bib"), "@article{smith2024, title={T}, author={A}, year={2024}}\n", "utf8");
     const res = runGuard(["check", fp]);
     const hlineFindings = res.json.mechanical_findings.filter((f) => f.message.includes("\\hline"));
     const barFindings = res.json.mechanical_findings.filter((f) => f.message.includes("Vertical grid"));
@@ -185,6 +188,7 @@ test("LaTeX catches vertical bars in tabular[t]{|p{3cm}|c|}, tabularx, and longt
       "\\end{tabularx}",
     ].join("\n");
     fs.writeFileSync(fp, tex, "utf8");
+    fs.writeFileSync(path.join(dir, "refs.bib"), "@article{smith2024, title={T}, author={A}, year={2024}}\n", "utf8");
     const res = runGuard(["check", fp]);
     const barFindings = res.json.mechanical_findings.filter((f) => f.rule === "ACA-32" && f.message.includes("Vertical"));
     assert.equal(barFindings.length, 3);
@@ -200,6 +204,7 @@ test("LaTeX tracks \\autoref, \\cref, \\Cref (including multi-target) for orphan
       "Also \\Cref{sec:missing}.",
     ].join("\n");
     fs.writeFileSync(fp, tex, "utf8");
+    fs.writeFileSync(path.join(dir, "refs.bib"), "@article{smith2024, title={T}, author={A}, year={2024}}\n", "utf8");
     const res = runGuard(["check", fp]);
     const orphans = res.json.mechanical_findings.filter((f) => f.rule === "ACA-32" && f.message.includes("Orphan"));
     assert.equal(orphans.length, 3);
@@ -815,5 +820,332 @@ test("Fase 7: .bib non-blocking reference quality metrics (5y/10y recency, prima
     fs.writeFileSync(path.join(noBibDir, "note.md"), "Teks bersih.\n", "utf8");
     const rNoBib = runGuard(["check", noBibDir]);
     assert.equal("reference_metrics" in rNoBib.json, false);
+  });
+});
+
+test("Fase 13: LaTeX table --- cells and header/footer macros exempt from ACA-26 while prose em-dashes still flag", () => {
+  withTempDir((dir) => {
+    const cleanFp = path.join(dir, "clean-table-head.tex");
+    fs.writeFileSync(
+      cleanFp,
+      [
+        "\\documentclass{article}",
+        "\\rhead{\\footnotesize\\color{muted}Van Le (\\texttt{vantbhp}) --- December 2026}",
+        "\\fancyhead[RO,LE]{Bab I --- Pendahuluan}",
+        "\\begin{document}",
+        "\\begin{tabular}{lcc}",
+        "\\toprule",
+        "Model & Speed & Score \\\\",
+        "\\midrule",
+        "\\texttt{VME-A3B} & \\emph{(vLLM: 184.2 / 735.2 t/s)} & --- \\\\",
+        "Baseline & --- & --- \\\\",
+        "Merged & \\multicolumn{2}{c}{---} \\\\",
+        "\\bottomrule",
+        "\\end{tabular}",
+        "\\end{document}",
+      ].join("\n"),
+      "utf8"
+    );
+    const rClean = runGuard(["check", "--strict", cleanFp]);
+    assert.equal(rClean.status, 0);
+    assert.equal(rClean.json.mechanical_findings.filter((f) => f.rule === "ACA-26").length, 0);
+
+    const badFp = path.join(dir, "bad-prose-dash.tex");
+    fs.writeFileSync(
+      badFp,
+      [
+        "Model ini---tanpa alasan---gagal.",
+        "Model A---baseline--- & 92.1 & --- \\\\",
+      ].join("\n"),
+      "utf8"
+    );
+    const rBad = runGuard(["check", badFp]);
+    const aca26 = rBad.json.mechanical_findings.filter((f) => f.rule === "ACA-26");
+    assert.equal(aca26.length, 2, "Should still flag real prose --- and mixed table-prose ---");
+    assert.equal(aca26[0].severity, "warning");
+  });
+});
+
+test("Fase 13: --lang id EYD V watchlist (ACA-30) and expanded ACA-23 Indonesian cliche variants", () => {
+  withTempDir((dir) => {
+    const idBad = path.join(dir, "bab1-bad.md");
+    fs.writeFileSync(
+      idBad,
+      [
+        "## Bab I Pendahuluan",
+        "Seiring berjalannya waktu, tidak bisa dipungkiri dan tak dapat dimungkiri bahwa sistem ini membantu prodi menganalisa data kedalam tabel diantaranya resiko praktek sistim merubah kwalitas metoda hipotesa disetiap unit.",
+        "Kutipan langsung \"menganalisa resiko kedalam\" serta kode `analisa_data` harus diabaikan.",
+        "",
+        "## Daftar Pustaka",
+        "Santoso, B. (2020). Analisa Sistem Informasi Kedalam Organisasi.",
+      ].join("\n"),
+      "utf8"
+    );
+
+    const rId = runGuard(["check", idBad, "--lang", "id"]);
+    const aca23 = rId.json.mechanical_findings.filter((f) => f.rule === "ACA-23");
+    const aca30 = rId.json.mechanical_findings.filter((f) => f.rule === "ACA-30");
+    assert.equal(aca23.length, 1, "Should flag expanded ACA-23 Indonesian cliches");
+    assert.equal(aca30.length, 11, "Should flag all 11 distinct EYD V non-standard forms on body line while skipping quotes, inline code, and References");
+    assert.ok(aca30.some((f) => f.message.includes("menganalisis")));
+    assert.ok(aca30.some((f) => f.message.includes("ke dalam")));
+    assert.ok(aca30.some((f) => f.message.includes("di antaranya")));
+    assert.ok(aca30.every((f) => f.line === 2), "Must not flag quoted line 3 or References line 6");
+
+    // Standard KBBI forms & English mode must produce 0 ACA-30 findings
+    const idClean = path.join(dir, "bab1-clean.md");
+    fs.writeFileSync(
+      idClean,
+      "Penelitian ini menganalisis risiko, praktik, sistem, mengubah kualitas, metode, hipotesis di setiap tahap ke dalam tabel di antaranya kedalaman data.\n",
+      "utf8"
+    );
+    const rCleanId = runGuard(["check", "--strict", idClean, "--lang", "id"]);
+    assert.equal(rCleanId.status, 0);
+    assert.equal(rCleanId.json.mechanical_findings_count, 0);
+
+    const rEn = runGuard(["check", idBad, "--lang", "en"]);
+    assert.equal(rEn.json.mechanical_findings.filter((f) => f.rule === "ACA-30").length, 0, "EYD V watchlist must not trigger under --lang en");
+  });
+});
+
+test("Fase 13: reference_metrics scopes to cited .bib entries when scanning .tex with large master .bib", () => {
+  withTempDir((dir) => {
+    const bib = [
+      "@article{cited2025, author={A}, year={2025}}",
+      "@inproceedings{cited2024, author={B}, year={2024}}",
+      "@book{uncited1998, author={C}, year={1998}}",
+      "@misc{uncited2001, author={D}, year={2001}}",
+      "@book{uncited2005, author={E}, year={2005}}",
+      "@techreport{uncited2010, author={F}, year={2010}}",
+    ].join("\n");
+    fs.writeFileSync(path.join(dir, "master.bib"), bib, "utf8");
+    const texFp = path.join(dir, "paper.tex");
+    fs.writeFileSync(
+      texFp,
+      "\\documentclass{article}\n\\begin{document}\nEvidence \\cite{cited2025, cited2024}.\n\\bibliography{master}\n\\end{document}\n",
+      "utf8"
+    );
+    // Add sibling .tex so single-file scan doesn't flag unused entries in master.bib
+    fs.writeFileSync(path.join(dir, "appendix.tex"), "\\section{Appendix}\n", "utf8");
+
+    const res = runGuard(["check", texFp, "--ref-year", "2026", "--strict"]);
+    assert.equal(res.status, 0);
+    assert.equal(res.json.reference_metrics.metrics_scope, "cited_entries");
+    assert.equal(res.json.reference_metrics.total_entries, 2);
+    assert.equal(res.json.reference_metrics.cited_entries, 2);
+    assert.equal(res.json.reference_metrics.total_bib_entries, 6);
+    assert.equal(res.json.reference_metrics.recent_5y_pct, 100);
+    assert.equal(res.json.reference_metrics.primary_venue_pct, 100);
+
+    // \nocite{*} falls back to all_bib_entries
+    const nociteFp = path.join(dir, "nocite.tex");
+    fs.writeFileSync(
+      nociteFp,
+      "\\documentclass{article}\n\\begin{document}\n\\nocite{*}\n\\bibliography{master}\n\\end{document}\n",
+      "utf8"
+    );
+    const rNocite = runGuard(["check", nociteFp, "--ref-year", "2026"]);
+    assert.equal(rNocite.json.reference_metrics.metrics_scope, "all_bib_entries");
+    assert.equal(rNocite.json.reference_metrics.total_entries, 6);
+  });
+});
+
+test("Fase 13: LaTeX extracts \\begin{abstrak}, \\abstract{...}, and \\AtlasAbstract{...} while ignoring macro definitions", () => {
+  withTempDir((dir) => {
+    const fp = path.join(dir, "custom-abs.tex");
+    const words160 = Array(160).fill("evaluasi").join(" ");
+    fs.writeFileSync(
+      fp,
+      [
+        "\\documentclass{article}",
+        "\\newcommand{\\AtlasAbstract}[1]{#1}",
+        "\\renewcommand{\\abstractname}{Ringkasan}",
+        `\\begin{abstrak}${words160}\\end{abstrak}`,
+        `\\AtlasAbstract{\\textbf{Studi} ${Array(159).fill("empiris").join(" ")}}`,
+        "\\abstract{Too short macro abstract.}",
+        "\\begin{document}",
+        "Isi dokumen.",
+        "\\end{document}",
+      ].join("\n"),
+      "utf8"
+    );
+    const res = runGuard(["check", fp]);
+    assert.equal(res.json.abstracts.length, 3, "Should extract \\begin{abstrak}, \\AtlasAbstract, and \\abstract without matching \\newcommand or \\abstractname");
+    assert.equal(res.json.abstracts[0].words, 160);
+    assert.equal(res.json.abstracts[0].in_range, true);
+    assert.equal(res.json.abstracts[1].words, 160);
+    assert.equal(res.json.abstracts[1].in_range, true);
+    assert.equal(res.json.abstracts[2].words, 4);
+    assert.equal(res.json.abstracts[2].in_range, false);
+  });
+});
+
+test("Fase 13: severity levels (error vs warning) and --ignore-rule (blocks Tier 1 ACA-01..ACA-10)", () => {
+  withTempDir((dir) => {
+    const fp = path.join(dir, "severity.tex");
+    fs.writeFileSync(
+      fp,
+      [
+        "\\documentclass{IEEEtran}",
+        "\\begin{document}",
+        "\\begin{tabular}{|l|c|}",
+        "\\hline",
+        "Model & Score \\\\",
+        "\\end{tabular}",
+        "See Figure~\\ref{fig:missing} and [CITE-01] --- note.",
+        "\\end{document}",
+      ].join("\n"),
+      "utf8"
+    );
+
+    const rAll = runGuard(["check", fp, "--strict"]);
+    assert.equal(rAll.status, 1);
+    assert.equal(rAll.json.errors_count, 1, "Orphan \\ref should be classified as error");
+    assert.ok(rAll.json.warnings_count >= 3, "Table rules and em-dash should be classified as warnings");
+    const orphan = rAll.json.mechanical_findings.find((f) => f.message.includes("Orphan"));
+    const hline = rAll.json.mechanical_findings.find((f) => f.message.includes("booktabs"));
+    assert.equal(orphan.severity, "error");
+    assert.equal(hline.severity, "warning");
+
+    // Suppressing ACA-26 and ACA-32 via --ignore-rule allows strict pass for house-style template overrides
+    const rIgnored = runGuard(["check", fp, "--strict", "--ignore-rule", "ACA-26,ACA-32"]);
+    assert.equal(rIgnored.status, 0);
+    assert.equal(rIgnored.json.status, "PASS-WITH-PLACEHOLDERS");
+    assert.equal(rIgnored.json.mechanical_findings_count, 0);
+    assert.deepEqual(rIgnored.json.ignored_rules, ["ACA-26", "ACA-32"]);
+    assert.ok(rIgnored.json.ignored_findings_count >= 4);
+
+    // Tier 1 ACA-01..ACA-10 must be strictly rejected
+    const rTier1 = runGuard(["check", fp, "--ignore-rule", "ACA-01"]);
+    assert.equal(rTier1.status, 1);
+    assert.match(rTier1.stderr, /Tier 1 integrity rule ACA-01/);
+
+    const rInvalid = runGuard(["check", fp, "--ignore-rule", "NOPE"]);
+    assert.equal(rInvalid.status, 1);
+    assert.match(rInvalid.stderr, /Invalid rule ID/);
+  });
+});
+
+test("Fase 14: non-standard placeholders (ACA-36) flag unresolved drafts while exempting standard tokens, links, quotes, code, LaTeX args, and References", () => {
+  withTempDir((dir) => {
+    for (const bad of ["TBD", "TODO isi", "[XX]%", "(citation needed)", "[DATA: akurasi]", "[data-01]", "[CITE 02]", "[DATA]"]) {
+      const fp = path.join(dir, "bad.md");
+      fs.writeFileSync(fp, `Hasil ${bad}.\n`, "utf8");
+      const res = runGuard(["check", fp]);
+      const aca36 = res.json.mechanical_findings.filter((f) => f.rule === "ACA-36");
+      assert.ok(aca36.length >= 1, `Expected ACA-36 for "${bad}"`);
+      assert.equal(aca36[0].severity, "error");
+    }
+
+    const cleanMd = path.join(dir, "clean.md");
+    fs.writeFileSync(
+      cleanMd,
+      [
+        "Nilai [DATA-01: akurasi]. Lihat [data](https://x.id) dan [hasil][data].",
+        "Aplikasi todo list dengan kutipan \"TBD\" dan kode `TODO`.",
+        "",
+        "## Daftar Pustaka",
+        "Smith, J. (2023). TODO-Driven Maintenance for Legacy Systems.",
+      ].join("\n"),
+      "utf8"
+    );
+    const rCleanMd = runGuard(["check", cleanMd]);
+    assert.equal(rCleanMd.json.mechanical_findings.filter((f) => f.rule === "ACA-36").length, 0);
+
+    const cleanTex = path.join(dir, "clean.tex");
+    fs.writeFileSync(
+      cleanTex,
+      "\\documentclass{article}\n\\begin{document}\nGunakan \\texttt{TODO} dan \\mycmd[data]{x}.\n\\end{document}\n",
+      "utf8"
+    );
+    const rCleanTex = runGuard(["check", cleanTex]);
+    assert.equal(rCleanTex.json.mechanical_findings.filter((f) => f.rule === "ACA-36").length, 0);
+  });
+});
+
+test("Fase 14: citations without .bib flag ACA-33, Pandoc [@key]/[@NEEDED_01] checked, and single-chapter parent .bib resolves cleanly", () => {
+  withTempDir((dir) => {
+    // 1. Standalone .tex and .md without any .bib -> ACA-33 error
+    const noBibDir = path.join(dir, "nobib");
+    fs.mkdirSync(noBibDir);
+    const texNoBib = path.join(noBibDir, "a.tex");
+    const mdNoBib = path.join(noBibDir, "a.md");
+    fs.writeFileSync(texNoBib, "Teks \\cite{takada}.\n", "utf8");
+    fs.writeFileSync(mdNoBib, "Teks [@hantu2020] dan [@NEEDED_01].\n", "utf8");
+
+    const rTexNoBib = runGuard(["check", texNoBib]);
+    assert.ok(rTexNoBib.json.mechanical_findings.some((f) => f.rule === "ACA-33" && f.severity === "error" && f.message.includes("takada")));
+
+    const rMdNoBib = runGuard(["check", mdNoBib]);
+    assert.ok(rMdNoBib.json.mechanical_findings.some((f) => f.rule === "ACA-33" && f.severity === "error" && f.message.includes("hantu2020")));
+    assert.ok(rMdNoBib.json.open_placeholders.some((p) => p.token === "[@NEEDED_01]"));
+
+    // 2. Pandoc keys matching sibling .bib pass; crossrefs, emails, MD links, images, and quotes exempt
+    const pandocDir = path.join(dir, "pandoc");
+    fs.mkdirSync(pandocDir);
+    fs.writeFileSync(path.join(pandocDir, "refs.bib"), "@article{ada2024, title={T}, author={A}, year={2024}}\n", "utf8");
+    const pandocMd = path.join(pandocDir, "paper.md");
+    fs.writeFileSync(
+      pandocMd,
+      "Teks [@ada2024, p. 3]. Lihat [@fig-alur], kontak [a@b.id], paket [@sinura/cli](https://npmjs.com), dan ![@diagram](img.png).\n> Kutipan [@quoted2020].\n",
+      "utf8"
+    );
+    const rPandoc = runGuard(["check", "--strict", pandocMd]);
+    assert.equal(rPandoc.status, 0);
+    assert.equal(rPandoc.json.mechanical_findings_count, 0);
+    assert.equal(rPandoc.json.reference_metrics.metrics_scope, "cited_entries");
+    assert.equal(rPandoc.json.reference_metrics.cited_entries, 1);
+
+    // 3. Single chapter in subfolder resolves parent project ../references.bib
+    const thesisDir = path.join(dir, "thesis");
+    const chDir = path.join(thesisDir, "chapters");
+    fs.mkdirSync(chDir, { recursive: true });
+    fs.writeFileSync(path.join(thesisDir, "main.tex"), "\\documentclass{report}\n\\begin{document}\\end{document}\n", "utf8");
+    fs.writeFileSync(path.join(thesisDir, "references.bib"), "@article{k1, title={T}, author={A}, year={2024}}\n", "utf8");
+    const ch1 = path.join(chDir, "bab1.tex");
+    fs.writeFileSync(ch1, "Rujukan bab satu \\cite{k1}.\n", "utf8");
+    const rCh1 = runGuard(["check", "--strict", ch1]);
+    assert.equal(rCh1.status, 0, "Single chapter in chapters/ should resolve parent project references.bib");
+    assert.equal(rCh1.json.mechanical_findings_count, 0);
+  });
+});
+
+test("Fase 14: bare ABSTRAK/Abstract headings extracted safely without swallowing ToC or bilingual second abstract, and anchored cosmic openers", () => {
+  withTempDir((dir) => {
+    const bareFp = path.join(dir, "bare.md");
+    fs.writeFileSync(
+      bareFp,
+      [
+        "DAFTAR ISI",
+        "ABSTRAK",
+        "KATA PENGANTAR",
+        "",
+        "ABSTRAK",
+        "",
+        "Singkat sekali.",
+        "",
+        "ABSTRACT",
+        "",
+        "Also short.",
+        "",
+        "BAB I",
+        "",
+        "Seiring berkembangnya zaman, semua berubah.",
+        "Hasil awal dicatat. Di era digital, transaksi meningkat.",
+        "Kajian literasi di era digital oleh dkk. di era globalisasi dilakukan.",
+      ].join("\n"),
+      "utf8"
+    );
+    const res = runGuard(["check", bareFp]);
+    assert.equal(res.json.abstracts.length, 2, "Should extract both bare ABSTRAK and bare ABSTRACT while ignoring ToC line");
+    assert.equal(res.json.abstracts[0].words, 2);
+    assert.equal(res.json.abstracts[1].words, 2);
+
+    const aca23 = res.json.mechanical_findings.filter((f) => f.rule === "ACA-23");
+    assert.equal(aca23.length, 2, "Should flag sentence-start cosmic openers only (not mid-sentence or after dkk.)");
+    assert.deepEqual(
+      aca23.map((f) => f.line),
+      [15, 16]
+    );
   });
 });

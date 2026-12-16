@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * sinura manuscript-guard.cjs (v1.2.0)
+ * sinura manuscript-guard.cjs (v1.3.0)
  * Zero-dependency offline deterministic checker for academic manuscripts (.md / .tex / .txt / .qmd).
- * Subcommands: check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint], ledger <path>, self-test
+ * Subcommands: check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] [--ignore-rule ACA-XX,...], ledger <path>, self-test
  */
 
 "use strict";
@@ -35,11 +35,40 @@ const IGNORE_NESTED_DIRS = new Set([
 const SUPPORTED_EXTS = new Set([".md", ".tex", ".txt", ".qmd"]);
 const PRIMARY_BIB_TYPES = new Set(["article", "inproceedings", "conference"]);
 
+const EYD_V_REPLACEMENTS = Object.freeze({
+  analisa: "analisis",
+  menganalisa: "menganalisis",
+  resiko: "risiko",
+  praktek: "praktik",
+  sistim: "sistem",
+  merubah: "mengubah",
+  kwalitas: "kualitas",
+  metoda: "metode",
+  hipotesa: "hipotesis",
+  disetiap: "di setiap",
+  kedalam: "ke dalam",
+  diantaranya: "di antaranya",
+});
+
 const PATTERNS = Object.freeze({
   PLACEHOLDER: /\[(CITE|DATA|METHOD|SPEC|FIG)-\d+(?::[^\]]*)?\]|\\cite\{NEEDED_[^}]+\}/g,
   TEX_VERBATIM_START: /\\begin\{(verbatim\*?|lstlisting|minted|Verbatim)\}/,
   ACA_23_COSMIC:
-    /\b(di era perkembangan teknologi|dewasa ini|tidak dapat dipungkiri|in today['’]s rapidly evolving|in the era of rapid)\b/i,
+    /\b(di era perkembangan teknologi|dewasa ini|(?:tidak|tak)\s+(?:dapat|bisa)\s+(?:dipungkiri|dimungkiri)|seiring\s+berjalannya\s+waktu|in today['’]s rapidly evolving|in the era of rapid)\b/i,
+  ACA_23_COSMIC_OPENER_LINE:
+    /^\s*(?:di\s+zaman\s+(?:sekarang|modern)|di\s+era\s+(?:digital|globalisasi)|seiring\s+(?:dengan\s+)?(?:berkembangnya|perkembangan)\s+(?:zaman|teknologi))\b/i,
+  ACA_23_COSMIC_OPENER_SENT:
+    /[.!?]\s+(?:Di\s+zaman\s+(?:sekarang|modern)|Di\s+era\s+(?:digital|globalisasi)|Seiring\s+(?:dengan\s+)?(?:berkembangnya|perkembangan)\s+(?:zaman|teknologi))\b/,
+  NONSTANDARD_PLACEHOLDER: [
+    /\b(?:TBD|TODO)\b/,
+    /\[X{2,}\]/,
+    /\(\s*citation needed\s*\)|\[\s*citation needed\s*\]/i,
+    /(?<!\\[a-zA-Z]+\*?)\[\s*(?:cite|data|method|spec|fig)(?:\s*:[^\]]*|[\s_-]*\d+[^\]]*)\](?![(\[:])/i,
+    /(?<!\\[a-zA-Z]+\*?)\[\s*(?:CITE|DATA|METHOD|SPEC|FIG)\s*\](?![(\[:])/,
+  ],
+  PANDOC_CITE_GROUP: /(?<!!)\[[^\[\]]*@[^\[\]]*\](?![(\[:])/g,
+  PANDOC_CITE_KEY: /(?<![\p{L}\p{N}._\\])@([\p{L}\p{N}_](?:[\p{L}\p{N}_:.\-]*[\p{L}\p{N}_])?)/gu,
+  PANDOC_CROSSREF: /^(?:fig|tbl|sec|eq|lst|thm|lem|cor|prp|cnj|def|exm|exr)-/i,
   ACA_23_GENERALIZATION:
     /\b(semua orang tahu|tidak ada yang meragukan|tak seorang pun meragukan|sudah menjadi rahasia umum|everyone knows|no one can deny|nobody can deny|it goes without saying|undeniably)\b/i,
   ACA_24_HYPE:
@@ -54,6 +83,8 @@ const PATTERNS = Object.freeze({
     /\b(?:(?:para|kedua|ketiga|semua|seluruh|masing-masing|daftar|nama|kontribusi|biografi|profil|pedoman|petunjuk|panduan|hak\s+cipta)\s+penulis|penulis\s+(?:terdahulu|sebelumnya|lain|lainnya|korespondensi|pertama|kedua|ketiga|utama|buku|artikel|jurnal))\b/gi,
   ACA_26_SPACED_ENDASH: /(?:^|\s)\u2013(?:\s|$)/,
   ACA_27_EMOJI: /(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F)/u,
+  ACA_30_EYD_NONSTANDARD:
+    /\b(analisa|menganalisa|resiko|praktek|sistim|merubah|kwalitas|metoda|hipotesa|disetiap|kedalam|diantaranya)\b/gi,
   ACA_32_STATIC_REF:
     /\b((?:tabel|gambar|persamaan|bagan|grafik)\s+(?:di\s+atas|di\s+bawah(?:\s+ini)?|berikut(?:\s+ini)?)|(?:the\s+)?(?:table|figure|equation|chart)\s+(?:above|below|shown\s+(?:above|below)))\b/i,
   ACA_32_OVERLEAF_UNBRACED_PLACEHOLDER: /^\[(CITE|DATA|METHOD|SPEC|FIG)-\d+/,
@@ -356,22 +387,103 @@ function stripQuotesWithState(line, isTex, inMultilineQuote) {
   return { text: working, inMultilineQuote: nextState };
 }
 
+function stripTexCommandWithGroups(str, cmdRe, braceCount = 1) {
+  let out = "";
+  let cursor = 0;
+  cmdRe.lastIndex = 0;
+  let m;
+  while ((m = cmdRe.exec(str)) !== null) {
+    if (m.index < cursor) continue;
+    let idx = m.index + m[0].length;
+    idx = skipBracketGroup(str, idx);
+    let ok = true;
+    for (let g = 0; g < braceCount; g++) {
+      const grp = readBraceGroup(str, idx);
+      if (!grp) {
+        ok = false;
+        break;
+      }
+      idx = grp.nextIdx;
+    }
+    if (!ok) continue;
+    out += str.slice(cursor, m.index) + " ";
+    cursor = idx;
+    cmdRe.lastIndex = idx;
+  }
+  out += str.slice(cursor);
+  return out;
+}
+
+function stripTexHeaderFooterMacros(line) {
+  return stripTexCommandWithGroups(
+    line,
+    /\\(?:[rlc](?:head|foot)|fancyhead|fancyfoot)\*?(?=\s*[\[{])/g,
+    1
+  );
+}
+
+function stripTexTableDashCells(line) {
+  let out = line.replace(/\\multicolumn\{[^{}]*\}\{[^{}]*\}\{\s*---\s*\}/g, " ");
+  for (let pass = 0; pass < 8; pass++) {
+    const next = out.replace(/(^|&)(\s*)---(\s*)(?=&|\\\\|$)/g, "$1$2 $3");
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+function stripCodeAndRefTokens(line, isTex) {
+  if (!isTex) {
+    return line.replace(/`[^`]*`/g, " ");
+  }
+  let out = stripTexCommandWithGroups(line, /\\href(?=\s*[\[{])/g, 2);
+  out = stripTexCommandWithGroups(
+    out,
+    /\\(?:texttt|url|path|label|(?:eq|auto|page|name|c|C)?ref|(?:no|auto|paren|text|foot|footfull|full|super|smart)?cite(?:p|t|alp|alt|author|year|yearpar|title|num|url|s)?|parencites|textcites|autocites|footcites)\*?(?=\s*[\[{])/g,
+    1
+  );
+  return out;
+}
+
 function extractAbstracts(text, isTex, precomputedActiveLines = null) {
   const activeText = (precomputedActiveLines || getActiveLines(text, isTex)).join("\n");
   const results = [];
 
   if (isTex) {
-    const re = /\\begin\{abstract\}([\s\S]*?)\\end\{abstract\}/gi;
+    const envSpans = [];
+    const envRe = /\\begin\{(abstract|abstrak)\}([\s\S]*?)\\end\{\1\}/gi;
     let m;
-    while ((m = re.exec(activeText)) !== null) {
+    while ((m = envRe.exec(activeText)) !== null) {
       const line = activeText.slice(0, m.index).split("\n").length;
-      results.push({ line, text: cleanTexAbstract(m[1]) });
+      envSpans.push([m.index, m.index + m[0].length]);
+      results.push({ line, text: cleanTexAbstract(m[2]) });
     }
+
+    const macroRe = /\\([A-Za-z]*[Aa]bstract|abstrak)(?=\s*\{)/g;
+    while ((m = macroRe.exec(activeText)) !== null) {
+      const insideEnv = envSpans.some(([s, e]) => m.index >= s && m.index < e);
+      if (insideEnv) continue;
+      const lineStart = activeText.lastIndexOf("\n", m.index - 1) + 1;
+      const linePrefix = activeText.slice(lineStart, m.index);
+      if (
+        /\\(?:(?:re|provide)?newcommand\*?|DeclareRobustCommand\*?)\s*\{?\s*$/.test(linePrefix) ||
+        /\\(?:[gex]?def|let)\s*$/.test(linePrefix)
+      ) {
+        continue;
+      }
+      const grp = readBraceGroup(activeText, m.index + m[0].length);
+      if (!grp) continue;
+      const line = activeText.slice(0, m.index).split("\n").length;
+      results.push({ line, text: cleanTexAbstract(grp.content) });
+      macroRe.lastIndex = grp.nextIdx;
+    }
+
+    results.sort((a, b) => a.line - b.line);
     return results;
   }
 
   const mdRe =
-    /^(?:#{1,3}\s+(?:Abstrak|Abstract)\b[^\n]*|(?:\*\*|__)(?:Abstrak|Abstract)(?:\*\*|__)\s*)\n+(?!#{1,3}\s+)([\s\S]*?)(?=\n#{1,3}\s+|\n(?:\*\*|__|\*)?(?:Kata Kunci|Keywords)\b|\n(?:\*\*|__)(?:Bab|Chapter|Pendahuluan|Introduction)\b|(?![\s\S]))/gim;
+    /^(?:#{1,3}\s+(?:Abstrak|Abstract)\b[^\n]*|(?:\*\*|__)(?:Abstrak|Abstract)(?:\*\*|__)\s*|(?:Abstrak|Abstract)[ \t]*(?=\n))\n+(?!#{1,3}\s+|(?:Daftar\s+Isi|Kata\s+Pengantar|Abstrak|Abstract|Bab\s+[IVX\d]+|Chapter\s+[IVX\d]+|1\.?\s+(?:Pendahuluan|Introduction))\b)([\s\S]*?)(?=\n#{1,3}\s+|\n(?:\*\*|__|\*)?(?:Kata Kunci|Keywords)\b|\n(?:\*\*|__)(?:Bab|Chapter|Pendahuluan|Introduction)\b|\n(?:Abstrak|Abstract|Kata\s+Pengantar|Daftar\s+Isi)[ \t]*(?:\n|$)|\n(?:BAB\s+[IVX\d]+|Chapter\s+[IVX\d]+|1\.?\s+(?:Pendahuluan|Introduction))\b|(?![\s\S]))/gim;
   let m;
   while ((m = mdRe.exec(activeText)) !== null) {
     const line = activeText.slice(0, m.index).split("\n").length;
@@ -396,6 +508,39 @@ function extractPlaceholders(activeLine, relName, lineNo, placeholders) {
   let pm;
   while ((pm = PATTERNS.PLACEHOLDER.exec(activeLine)) !== null) {
     placeholders.push({ file: relName, line: lineNo, token: pm[0] });
+  }
+}
+
+function scanNonstandardPlaceholders(unquotedLine, isTex, relName, lineNo, findings) {
+  if (!unquotedLine) return;
+  const probe = stripCodeAndRefTokens(unquotedLine, isTex).replace(PATTERNS.PLACEHOLDER, " ");
+  for (const re of PATTERNS.NONSTANDARD_PLACEHOLDER) {
+    const m = probe.match(re);
+    if (m) {
+      findings.push({
+        file: relName,
+        line: lineNo,
+        rule: "ACA-36",
+        severity: "error",
+        message: `Unresolved non-standard placeholder "${m[0]}"; use the [DATA-01: ...] convention or fill it in.`,
+      });
+    }
+  }
+}
+
+function extractPandocCitations(unquotedLine, relName, lineNo, state) {
+  if (!unquotedLine) return;
+  const probe = unquotedLine.replace(/`[^`]*`/g, " ");
+  for (const group of probe.match(PATTERNS.PANDOC_CITE_GROUP) || []) {
+    for (const m of group.matchAll(PATTERNS.PANDOC_CITE_KEY)) {
+      const key = m[1];
+      if (PATTERNS.PANDOC_CROSSREF.test(key)) continue;
+      if (/^NEEDED_/i.test(key)) {
+        state.placeholders.push({ file: relName, line: lineNo, token: `[@${key}]` });
+      } else {
+        state.citations.push({ file: relName, line: lineNo, key });
+      }
+    }
   }
 }
 
@@ -604,6 +749,7 @@ function scanOverleafLinebreakPlaceholderHazard(activeLines, relName, findings) 
         file: relName,
         line: lineNo,
         rule: "ACA-32",
+        severity: "error",
         message:
           "Unbraced placeholder immediately after \\\\ in LaTeX; wrap as {[...]} to avoid 'Illegal unit of measure' Overleaf compile errors.",
       });
@@ -612,6 +758,7 @@ function scanOverleafLinebreakPlaceholderHazard(activeLines, relName, findings) 
         file: relName,
         line: lineNo,
         rule: "ACA-32",
+        severity: "error",
         message:
           "Unbraced placeholder immediately after \\\\ in LaTeX; wrap as {[...]} to avoid 'Illegal unit of measure' Overleaf compile errors.",
       });
@@ -658,6 +805,7 @@ function scanTexStructureLine(activeLine, relName, lineNo, state, activeLines = 
       file: relName,
       line: lineNo,
       rule: "ACA-32",
+      severity: "warning",
       message: "Use booktabs (\\toprule, \\midrule, \\bottomrule) instead of \\hline or \\cline.",
     });
   }
@@ -668,6 +816,7 @@ function scanTexStructureLine(activeLine, relName, lineNo, state, activeLines = 
       file: relName,
       line: lineNo,
       rule: "ACA-32",
+      severity: "warning",
       message: "Vertical grid lines '|' are forbidden in booktabs LaTeX tables.",
     });
   }
@@ -695,6 +844,7 @@ function scanProseHygieneLine(
     isQuoteLine = false,
     isTableRow = false,
     checkIdThesisVoice = false,
+    checkIdEyd = false,
     unquotedOverride = null,
   },
   findings
@@ -706,11 +856,18 @@ function scanProseHygieneLine(
         ? unquotedOverride
         : stripInlineQuotes(activeLine, isTex);
 
-    if (PATTERNS.ACA_23_COSMIC.test(unquotedLine)) {
+    scanNonstandardPlaceholders(unquotedLine, isTex, relName, lineNo, findings);
+
+    if (
+      PATTERNS.ACA_23_COSMIC.test(unquotedLine) ||
+      PATTERNS.ACA_23_COSMIC_OPENER_LINE.test(unquotedLine) ||
+      PATTERNS.ACA_23_COSMIC_OPENER_SENT.test(unquotedLine)
+    ) {
       findings.push({
         file: relName,
         line: lineNo,
         rule: "ACA-23",
+        severity: "warning",
         message: "Cosmic opener or generic AI filler phrase detected.",
       });
     }
@@ -720,6 +877,7 @@ function scanProseHygieneLine(
         file: relName,
         line: lineNo,
         rule: "ACA-23",
+        severity: "warning",
         message: "Unsupported universal generalization or overclaiming phrase detected; anchor claims to evidence or citations.",
       });
     }
@@ -730,6 +888,7 @@ function scanProseHygieneLine(
         file: relName,
         line: lineNo,
         rule: "ACA-24",
+        severity: "warning",
         message: "Hyperbolic hype adjective detected.",
       });
     } else if (!isHeadingLine && PATTERNS.ACA_24_SOA.test(hypeProbe) && !PATTERNS.ACA_24_SOA_ALLOWED.test(hypeProbe)) {
@@ -737,6 +896,7 @@ function scanProseHygieneLine(
         file: relName,
         line: lineNo,
         rule: "ACA-24",
+        severity: "warning",
         message: "Avoid subjective 'state-of-the-art' claim unless anchored to a named benchmark or SoA comparison table.",
       });
     }
@@ -749,20 +909,46 @@ function scanProseHygieneLine(
           file: relName,
           line: lineNo,
           rule: "ACA-25",
+          severity: "warning",
           message: `First-person pronoun "${vm[1]}" detected in Indonesian thesis prose; use objective-passive voice.`,
         });
       }
     }
 
+    if (checkIdEyd && unquotedLine) {
+      const eydProbe = stripCodeAndRefTokens(unquotedLine, isTex);
+      PATTERNS.ACA_30_EYD_NONSTANDARD.lastIndex = 0;
+      const seenEyd = new Set();
+      let em;
+      while ((em = PATTERNS.ACA_30_EYD_NONSTANDARD.exec(eydProbe)) !== null) {
+        const found = em[1];
+        const key = found.toLowerCase();
+        if (seenEyd.has(key)) continue;
+        seenEyd.add(key);
+        const expected = EYD_V_REPLACEMENTS[key] || found;
+        findings.push({
+          file: relName,
+          line: lineNo,
+          rule: "ACA-30",
+          severity: "warning",
+          message: `Non-standard Indonesian spelling "${found}" detected; use standard EYD V / KBBI form "${expected}".`,
+        });
+      }
+    }
+
+    const dashProbe = isTex
+      ? stripTexTableDashCells(stripTexHeaderFooterMacros(unquotedLine))
+      : unquotedLine;
     if (
-      unquotedLine.includes("\u2014") ||
-      PATTERNS.ACA_26_SPACED_ENDASH.test(unquotedLine) ||
-      (isTex && unquotedLine.includes("---"))
+      dashProbe.includes("\u2014") ||
+      PATTERNS.ACA_26_SPACED_ENDASH.test(dashProbe) ||
+      (isTex && dashProbe.includes("---"))
     ) {
       findings.push({
         file: relName,
         line: lineNo,
         rule: "ACA-26",
+        severity: "warning",
         message:
           "Em-dash/en-dash detected (house style; EYD V permits it). Keep it in quotes and source titles; elsewhere rewrite with a comma, colon, or parentheses.",
       });
@@ -773,6 +959,7 @@ function scanProseHygieneLine(
         file: relName,
         line: lineNo,
         rule: "ACA-32",
+        severity: "warning",
         message: "Static positional reference detected; reference tables/figures by explicit number or \\ref{}.",
       });
     }
@@ -783,6 +970,7 @@ function scanProseHygieneLine(
       file: relName,
       line: lineNo,
       rule: "ACA-27",
+      severity: "warning",
       message: "Decorative emoji or pictograph detected in academic text.",
     });
   }
@@ -809,6 +997,7 @@ function scanAbstracts(text, isTex, activeLines, relName, findings, options = {}
         file: relName,
         line: abs.line,
         rule: "ACA-33",
+        severity: "warning",
         message: `Abstract word count is ${wc} (expected ${minWords}–${maxWords} words).`,
       });
     }
@@ -859,13 +1048,13 @@ function scanRepeatedOpeners(activeLines, isTex, relName, findings) {
         inParagraph = false;
         continue;
       }
-      if (/\\begin\{(?:table\*?|figure\*?|equation\*?|align\*?|itemize|enumerate|quote|quotation|abstract)\}/.test(activeLine)) {
+      if (/\\begin\{(?:table\*?|figure\*?|equation\*?|align\*?|itemize|enumerate|quote|quotation|abstract|abstrak)\}/.test(activeLine)) {
         inTexBlockEnv = true;
         prevOpener = null;
         inParagraph = false;
         continue;
       }
-      if (/\\end\{(?:table\*?|figure\*?|equation\*?|align\*?|itemize|enumerate|quote|quotation|abstract)\}/.test(activeLine)) {
+      if (/\\end\{(?:table\*?|figure\*?|equation\*?|align\*?|itemize|enumerate|quote|quotation|abstract|abstrak)\}/.test(activeLine)) {
         inTexBlockEnv = false;
         prevOpener = null;
         inParagraph = false;
@@ -919,6 +1108,7 @@ function scanRepeatedOpeners(activeLines, isTex, relName, findings) {
           file: relName,
           line: lineNo,
           rule: "ACA-34",
+          severity: "warning",
           message: `Repeated consecutive paragraph transition opener "${om[1]}"; vary discourse connectors.`,
         });
       }
@@ -932,6 +1122,7 @@ function scanText(text, relName, ext, options = {}) {
   const rawLines = text.split(/\r?\n/);
   const activeLines = getActiveLines(text, isTex);
   const checkIdThesisVoice = options.lang === "id" && options.venue === "thesis";
+  const checkIdEyd = options.lang === "id";
   const listingLabelDefs = isTex ? extractListingLabels(rawLines) : [];
   const state = {
     placeholders: [],
@@ -998,6 +1189,9 @@ function scanText(text, relName, ext, options = {}) {
       const q = stripQuotesWithState(activeLine, isTex, inMultilineQuote);
       unquotedOverride = q.text;
       inMultilineQuote = q.inMultilineQuote;
+      if (!isTex) {
+        extractPandocCitations(unquotedOverride, relName, lineNo, state);
+      }
     }
 
     scanProseHygieneLine(
@@ -1011,6 +1205,7 @@ function scanText(text, relName, ext, options = {}) {
         isQuoteLine,
         isTableRow,
         checkIdThesisVoice,
+        checkIdEyd,
         unquotedOverride,
       },
       state.findings
@@ -1122,7 +1317,7 @@ function countSiblingTexFiles(dir) {
   }
 }
 
-function computeReferenceMetrics(bibFiles, bibEntries, refYear) {
+function computeReferenceMetrics(bibFiles, bibEntries, refYear, scopeMeta = {}) {
   const total = bibEntries.length;
   let dated = 0;
   let recent5 = 0;
@@ -1140,7 +1335,10 @@ function computeReferenceMetrics(bibFiles, bibEntries, refYear) {
 
   return {
     bib_files_count: bibFiles.length,
+    metrics_scope: scopeMeta.metricsScope || "all_bib_entries",
     total_entries: total,
+    cited_entries: scopeMeta.citedEntriesCount ?? total,
+    total_bib_entries: scopeMeta.totalBibEntries ?? total,
     dated_entries: dated,
     reference_year: refYear,
     recent_5y_count: recent5,
@@ -1152,13 +1350,52 @@ function computeReferenceMetrics(bibFiles, bibEntries, refYear) {
   };
 }
 
+function collectParentProjectBibFiles(dir) {
+  const parentDir = path.dirname(dir);
+  if (!parentDir || parentDir === dir) return [];
+  try {
+    const entries = fs.readdirSync(parentDir, { withFileTypes: true });
+    const hasProjectMarker = entries.some(
+      (e) =>
+        (e.isDirectory() && e.name === ".git") ||
+        (e.isFile() &&
+          (path.extname(e.name).toLowerCase() === ".tex" ||
+            e.name === "_quarto.yml" ||
+            e.name === "_quarto.yaml" ||
+            e.name === "book.toml"))
+    );
+    if (!hasProjectMarker) return [];
+    return entries
+      .filter((e) => e.isFile() && path.extname(e.name).toLowerCase() === ".bib")
+      .map((e) => path.join(parentDir, e.name))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
 function runBibtexParityAndMetrics(agg, options = {}) {
-  const { bibFiles } = agg.texFilesCount > 0
+  let { bibFiles } = agg.texFilesCount > 0
     ? resolveBibFilesForScan(agg)
-    : agg.isDirectoryTarget
+    : agg.isDirectoryTarget || agg.citations.length > 0
       ? { bibFiles: collectBibFiles(agg.root) }
       : { bibFiles: [] };
-  if (bibFiles.length === 0) return null;
+  if (bibFiles.length === 0 && !agg.isDirectoryTarget && agg.citations.length > 0) {
+    bibFiles = collectParentProjectBibFiles(agg.root);
+  }
+  if (bibFiles.length === 0) {
+    for (const c of agg.citations) {
+      if (agg.bibitemKeys.has(c.key)) continue;
+      agg.findings.push({
+        file: c.file,
+        line: c.line,
+        rule: "ACA-33",
+        severity: "error",
+        message: `Citation key "${c.key}" cannot be verified: no .bib file or \\bibitem found in the scan scope.`,
+      });
+    }
+    return null;
+  }
 
   const bibEntries = [];
   const bibKeys = new Set();
@@ -1175,8 +1412,8 @@ function runBibtexParityAndMetrics(agg, options = {}) {
     }
   }
 
-  if (agg.texFilesCount > 0) {
-    const citedKeysLower = new Set();
+  const citedKeysLower = new Set();
+  if (agg.texFilesCount > 0 || agg.citations.length > 0) {
     for (const c of agg.citations) {
       citedKeysLower.add(c.key.toLowerCase());
       if (agg.bibitemKeys.has(c.key)) continue;
@@ -1185,6 +1422,7 @@ function runBibtexParityAndMetrics(agg, options = {}) {
           file: c.file,
           line: c.line,
           rule: "ACA-33",
+          severity: "error",
           message: `Missing BibTeX entry for citation key "${c.key}".`,
         });
       }
@@ -1193,7 +1431,9 @@ function runBibtexParityAndMetrics(agg, options = {}) {
     const isStandaloneSingleTex =
       !agg.isDirectoryTarget && agg.hasDocumentClass && countSiblingTexFiles(agg.root) === 1;
     const shouldCheckUnused =
-      !agg.hasNociteStar && (options.checkUnusedBib || agg.isDirectoryTarget || isStandaloneSingleTex);
+      agg.texFilesCount > 0 &&
+      !agg.hasNociteStar &&
+      (options.checkUnusedBib || agg.isDirectoryTarget || isStandaloneSingleTex);
 
     if (shouldCheckUnused) {
       for (const e of bibEntries) {
@@ -1202,6 +1442,7 @@ function runBibtexParityAndMetrics(agg, options = {}) {
             file: e.file,
             line: e.line,
             rule: "ACA-33",
+            severity: "warning",
             message: `Unused BibTeX entry "${e.key}" is not cited in any scanned .tex file.`,
           });
         }
@@ -1209,11 +1450,55 @@ function runBibtexParityAndMetrics(agg, options = {}) {
     }
   }
 
+  const citedEntries = [];
+  if ((agg.texFilesCount > 0 || agg.citations.length > 0) && !agg.hasNociteStar && citedKeysLower.size > 0) {
+    const seenCited = new Set();
+    for (const e of bibEntries) {
+      const lower = e.key.toLowerCase();
+      if (citedKeysLower.has(lower) && !seenCited.has(lower)) {
+        seenCited.add(lower);
+        citedEntries.push(e);
+      }
+    }
+  }
+
+  const useCitedScope = citedEntries.length > 0;
+  const metricEntries = useCitedScope ? citedEntries : bibEntries;
   const refYear = options.referenceYear ?? new Date().getFullYear();
-  return computeReferenceMetrics(bibFiles, bibEntries, refYear);
+  return computeReferenceMetrics(bibFiles, metricEntries, refYear, {
+    metricsScope: useCitedScope ? "cited_entries" : "all_bib_entries",
+    citedEntriesCount: citedEntries.length,
+    totalBibEntries: bibEntries.length,
+  });
+}
+
+function normalizeIgnoreRules(rawRules) {
+  const out = new Set();
+  if (!rawRules) return out;
+  const list = Array.isArray(rawRules) ? rawRules : rawRules instanceof Set ? [...rawRules] : [rawRules];
+  for (const item of list) {
+    for (const part of String(item).split(",")) {
+      const norm = part.trim().toUpperCase();
+      if (!norm) continue;
+      const m = norm.match(/^ACA-(\d{2})$/);
+      if (!m) {
+        throw new Error(`Invalid rule ID "${part.trim()}" for --ignore-rule. Expected ACA-11..ACA-36.`);
+      }
+      const num = Number.parseInt(m[1], 10);
+      if (num < 1 || num > 36) {
+        throw new Error(`Unknown rule ID "${norm}" for --ignore-rule. Valid range is ACA-11..ACA-36.`);
+      }
+      if (num <= 10) {
+        throw new Error(`Cannot ignore Tier 1 integrity rule ${norm} (ACA-01..ACA-10 cannot be suppressed).`);
+      }
+      out.add(norm);
+    }
+  }
+  return out;
 }
 
 function runCheck(targetPath, options = {}) {
+  const ignoredSet = normalizeIgnoreRules(options.ignoreRules);
   const agg = scanTarget(targetPath, options);
 
   const seenLabels = new Map();
@@ -1224,6 +1509,7 @@ function runCheck(targetPath, options = {}) {
         file: def.file,
         line: def.line,
         rule: "ACA-32",
+        severity: "error",
         message: `Duplicate \\label{${def.label}}: already defined at ${first.file}:${first.line}.`,
       });
     } else {
@@ -1237,6 +1523,7 @@ function runCheck(targetPath, options = {}) {
         file: r.file,
         line: r.line,
         rule: "ACA-32",
+        severity: "error",
         message: `Orphan \\ref{${r.target}}: matching \\label{${r.target}} not found.`,
       });
     }
@@ -1244,22 +1531,43 @@ function runCheck(targetPath, options = {}) {
 
   const referenceMetrics = runBibtexParityAndMetrics(agg, options);
 
+  let ignoredCount = 0;
+  const activeFindings =
+    ignoredSet.size > 0
+      ? agg.findings.filter((f) => {
+          if (ignoredSet.has(f.rule)) {
+            ignoredCount += 1;
+            return false;
+          }
+          return true;
+        })
+      : agg.findings;
+
+  const errorsCount = activeFindings.filter((f) => f.severity === "error").length;
+  const warningsCount = activeFindings.length - errorsCount;
+
   let status = "PASS";
   if (agg.filesCount === 0) status = "NO_FILES";
-  else if (agg.findings.length > 0) status = "WARNINGS";
+  else if (activeFindings.length > 0) status = "WARNINGS";
   else if (agg.placeholders.length > 0) status = "PASS-WITH-PLACEHOLDERS";
 
   const out = {
     tool: "sinura/manuscript-guard",
-    version: "1.2.0",
+    version: "1.3.0",
     status,
     files_scanned: agg.filesCount,
     open_placeholders_count: agg.placeholders.length,
     open_placeholders: agg.placeholders,
     abstracts: agg.abstracts,
-    mechanical_findings_count: agg.findings.length,
-    mechanical_findings: agg.findings,
+    mechanical_findings_count: activeFindings.length,
+    errors_count: errorsCount,
+    warnings_count: warningsCount,
+    mechanical_findings: activeFindings,
   };
+  if (ignoredSet.size > 0) {
+    out.ignored_rules = [...ignoredSet].sort();
+    out.ignored_findings_count = ignoredCount;
+  }
   if (referenceMetrics) {
     out.reference_metrics = referenceMetrics;
   }
@@ -1271,7 +1579,7 @@ function runLedger(targetPath) {
 
   return {
     tool: "sinura/manuscript-guard",
-    version: "1.2.0",
+    version: "1.3.0",
     files_scanned: agg.filesCount,
     sections: agg.sections,
     equation_labels: agg.eqLabels,
@@ -1453,6 +1761,44 @@ function runSelfTest() {
     "should flag unbraced [DATA-01] after \\\\ while allowing braced {[DATA-02]}"
   );
 
+  // 13. Fase 13: LaTeX table --- / \rhead ACA-26 exemptions, custom \begin{abstrak} / \AtlasAbstract, ACA-23 ID variants, --lang id EYD V (ACA-30), and severity
+  const f13Tex = [
+    "\\newcommand{\\AtlasAbstract}[1]{#1}",
+    "\\rhead{\\footnotesize\\color{muted}Van Le (\\texttt{vantbhp}) --- December 2026}",
+    `\\AtlasAbstract{${Array(155).fill("metode").join(" ")}}`,
+    "\\begin{tabular}{lcc}",
+    "\\toprule",
+    "Model & Speed & Score \\\\",
+    "\\midrule",
+    "VME-A3B & 184.2 & --- \\\\",
+    "\\bottomrule",
+    "\\end{tabular}",
+    "Model ini---tanpa alasan---gagal.",
+  ].join("\n");
+  const r13 = scanText(f13Tex, "f13.tex", ".tex");
+  assert(r13.abstracts.length === 1 && r13.abstracts[0].words === 155, "should extract \\AtlasAbstract while ignoring \\newcommand");
+  assert(
+    r13.findings.filter((f) => f.rule === "ACA-26").length === 1 && r13.findings.find((f) => f.rule === "ACA-26").line === 11,
+    "should ignore \\rhead and table --- cells while still flagging body prose ---"
+  );
+
+  const f13Id = "Seiring berjalannya waktu, tidak dapat dimungkiri bahwa tim menganalisa data kedalam tabel.\n";
+  const r13Id = scanText(f13Id, "bab1.md", ".md", { lang: "id" });
+  assert(r13Id.findings.some((f) => f.rule === "ACA-23" && f.severity === "warning"), "should flag ACA-23 KBBI/cliche variants with severity");
+  assert(r13Id.findings.some((f) => f.rule === "ACA-30" && f.message.includes("menganalisis")), "should flag EYD V watchlist under --lang id");
+
+  // 14. Fase 14: non-standard placeholders (ACA-36), Pandoc citations & [@NEEDED_01], bare ABSTRAK, and anchored cosmic openers
+  const r14 = scanText(
+    "ABSTRAK\n\nHasil TBD. [@hantu2020] [@NEEDED_01] [@fig-alur] [@sinura/cli](https://npmjs.com).\nDi zaman sekarang ini, semua berubah.\nKajian oleh dkk. di era digital dilakukan.\n",
+    "f14.md",
+    ".md"
+  );
+  assert(r14.findings.some((f) => f.rule === "ACA-36" && f.severity === "error"), "should flag TBD as ACA-36 error");
+  assert(r14.findings.filter((f) => f.rule === "ACA-23").length === 1, "should flag anchored cosmic opener only (not mid-sentence/after dkk.)");
+  assert(r14.citations.length === 1 && r14.citations[0].key === "hantu2020", "should extract Pandoc keys while skipping crossref and MD links");
+  assert(r14.placeholders.some((p) => p.token === "[@NEEDED_01]"), "should track [@NEEDED_01] as open placeholder");
+  assert(r14.abstracts.length === 1, "should extract bare ABSTRAK heading");
+
   return { status: "ok", tests_passed: passed };
 }
 
@@ -1478,6 +1824,7 @@ function parseCheckArgs(rest) {
   let checkUnusedBib = false;
   let proseLint = false;
   let referenceYear = null;
+  const ignoreRulesRaw = [];
 
   const takeValue = (idx, flag, inlineVal) => {
     if (inlineVal !== null) return { val: inlineVal, nextIdx: idx };
@@ -1548,6 +1895,10 @@ function parseCheckArgs(rest) {
       }
       venue = norm;
       i = nextIdx;
+    } else if (flag === "--ignore-rule") {
+      const { val, nextIdx } = takeValue(i, flag, inlineVal);
+      ignoreRulesRaw.push(val);
+      i = nextIdx;
     } else if (raw.startsWith("-")) {
       throw new Error(`Unknown option: ${raw}`);
     } else if (!target) {
@@ -1562,12 +1913,14 @@ function parseCheckArgs(rest) {
   }
   if (!target) {
     throw new Error(
-      "Missing target path. Usage: check <file_or_dir> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint]"
+      "Missing target path. Usage: check <file_or_dir> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] [--ignore-rule ACA-XX,...]"
     );
   }
 
+  const ignoreRules = [...normalizeIgnoreRules(ignoreRulesRaw)];
   const options = { abstractMin, abstractMax, lang, venue, checkUnusedBib, proseLint };
   if (referenceYear !== null) options.referenceYear = referenceYear;
+  if (ignoreRules.length > 0) options.ignoreRules = ignoreRules;
 
   return {
     target,
@@ -1583,7 +1936,7 @@ function main() {
 
   if (!cmd || cmd === "--help" || cmd === "-h") {
     console.log(
-      "Usage: node manuscript-guard.cjs <check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] | ledger <path> | self-test>"
+      "Usage: node manuscript-guard.cjs <check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] [--ignore-rule ACA-XX,...] | ledger <path> | self-test>"
     );
     process.exit(0);
   }

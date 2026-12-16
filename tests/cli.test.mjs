@@ -207,6 +207,16 @@ test("CLI check supports --json and --pretty human-readable output while preserv
   assert.match(rPretty.stdout, /PASS-WITH-PLACEHOLDERS/);
   assert.match(rPretty.stdout, /Open Placeholders/);
   assert.doesNotMatch(rPretty.stdout, /^\s*\{/);
+
+  const rIgnored = runCli([
+    "check",
+    path.join(ROOT, "examples", "thesis-draft-flawed.md"),
+    "--ignore-rule",
+    "ACA-23,ACA-24,ACA-26",
+    "--pretty",
+  ]);
+  assert.match(rIgnored.stdout, /Ignored rules/);
+  assert.match(rIgnored.stdout, /ACA-23, ACA-24, ACA-26/);
 });
 
 test("CLI --doctor recursively detects chapters/*.tex, .qmd, and .docx while ignoring lockfiles and installed skills", () => {

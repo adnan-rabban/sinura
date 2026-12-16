@@ -45,7 +45,8 @@ function printHelp(themeMode) {
       `${palette.accent("check <path> [--strict]")}  Scan .md/.tex/.txt/.qmd (TTY: readable summary; pipe: JSON)`,
       `                         Options: --final --fail-on-placeholders --json --pretty`,
       `                                  --abstract-min <N> --abstract-max <N> --lang id|en`,
-      `                                  --venue thesis|journal --check-unused-bib --ref-year <YYYY> --prose-lint`,
+      `                                  --venue thesis|journal --check-unused-bib --ref-year <YYYY>`,
+      `                                  --prose-lint --ignore-rule <ACA-XX,...>`,
       `${palette.accent("ledger <path>")}            Extract headings, equation labels & open placeholders`,
       `${palette.accent("self-test")}                Run built-in manuscript-guard unit tests`,
       `${palette.accent("verify-bib <file.bib>")}    Opt-in online DOI/metadata verification (Crossref/DataCite/OpenAlex)`,
@@ -232,12 +233,21 @@ function renderPrettyCheckReport(result, palette) {
   const statusIcon =
     result.status === "PASS" ? sym.ok : result.status === "PASS-WITH-PLACEHOLDERS" ? sym.warn : sym.warn;
 
+  const findingsBreakdown =
+    typeof result.errors_count === "number" && typeof result.warnings_count === "number"
+      ? palette.muted(` (${result.errors_count} errors, ${result.warnings_count} warnings)`)
+      : "";
   const lines = [
     `${statusIcon}  Status         ${statusColor}`,
     `${sym.done}  Files scanned  ${palette.fg(String(result.files_scanned))}`,
     `${sym.done}  Placeholders   ${palette.fg(String(result.open_placeholders_count))}`,
-    `${sym.done}  Findings       ${palette.fg(String(result.mechanical_findings_count))}`,
+    `${sym.done}  Findings       ${palette.fg(String(result.mechanical_findings_count))}${findingsBreakdown}`,
   ];
+  if (Array.isArray(result.ignored_rules) && result.ignored_rules.length > 0) {
+    lines.push(
+      `${sym.done}  Ignored rules  ${palette.muted(`${result.ignored_rules.join(", ")} (${result.ignored_findings_count ?? 0} suppressed)`)}`
+    );
+  }
 
   if (Array.isArray(result.abstracts) && result.abstracts.length > 0) {
     lines.push("");
@@ -255,10 +265,14 @@ function renderPrettyCheckReport(result, palette) {
     const r5 = rm.recent_5y_pct !== null ? `${rm.recent_5y_pct}%` : "n/a";
     const r10 = rm.recent_10y_pct !== null ? `${rm.recent_10y_pct}%` : "n/a";
     const prim = rm.primary_venue_pct !== null ? `${rm.primary_venue_pct}%` : "n/a";
+    const entryScope =
+      rm.metrics_scope === "cited_entries" && typeof rm.total_bib_entries === "number" && rm.total_bib_entries > rm.total_entries
+        ? `${rm.total_entries} cited / ${rm.total_bib_entries} in .bib`
+        : String(rm.total_entries);
     lines.push("");
     lines.push(palette.boldFg("Reference Quality (.bib, informational)"));
     lines.push(
-      `${sym.done}  Entries: ${palette.fg(String(rm.total_entries))}  ·  5y recency: ${palette.fg(r5)}  ·  10y: ${palette.fg(r10)}  ·  Primary venues: ${palette.fg(prim)}`
+      `${sym.done}  Entries: ${palette.fg(entryScope)}  ·  5y recency: ${palette.fg(r5)}  ·  10y: ${palette.fg(r10)}  ·  Primary venues: ${palette.fg(prim)}`
     );
   }
 
@@ -267,7 +281,8 @@ function renderPrettyCheckReport(result, palette) {
     lines.push(palette.boldFg("Mechanical Findings"));
     const limit = 25;
     for (const f of result.mechanical_findings.slice(0, limit)) {
-      lines.push(`${sym.warn}  ${palette.muted(`${f.file}:${f.line}`)} ${palette.accent(`[${f.rule}]`)} ${f.message}`);
+      const sev = f.severity === "error" ? palette.boldFg("[error]") : palette.muted("[warn]");
+      lines.push(`${sym.warn}  ${palette.muted(`${f.file}:${f.line}`)} ${sev} ${palette.accent(`[${f.rule}]`)} ${f.message}`);
     }
     if (result.mechanical_findings.length > limit) {
       lines.push(palette.muted(`   ... and ${result.mechanical_findings.length - limit} more findings (pass --json for full list).`));
