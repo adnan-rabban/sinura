@@ -1,0 +1,55 @@
+name: Rule, eval, or feature proposal
+description: Propose an academic rule refinement, guard/verify-bib check, CLI target, companion skill, or golden eval.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Before proposing a new companion skill or fifth resource file, please open this issue first
+        so maintainers can confirm scope fit and avoid overlap with `sinura`, `sinura-structure`,
+        or `sinura-latex` (see `CONTRIBUTING.md`).
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Proposal area
+      options:
+        - Academic prose, citation, or methods guidance (SKILL.md / resources/)
+        - Deterministic check in manuscript-guard.cjs
+        - BibTeX registry check in verify-bib.cjs
+        - New AI agent CLI target (cli/targets.mjs)
+        - New companion skill or resource
+        - Golden eval scenario (tests/eval-prompts.md)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: venue
+    attributes:
+      label: Target academic venue or workflow
+      options:
+        - All venues (general academic writing)
+        - Skripsi / Tesis / Disertasi (Indonesian / English)
+        - International Q1 Journal (IMRaD)
+        - LaTeX / Overleaf (.tex / .bib)
+        - Word / Google Docs / Web Chat (standalone prompts)
+    validations:
+      required: true
+
+  - type: textarea
+    id: rationale
+    attributes:
+      label: Problem statement and authoritative references
+      description: Explain why this improves scholarly rigor or usability, and cite primary standards (e.g., APA 7th, MLA 9th, PRISMA 2020, EYD V / KBBI, Crossref/DataCite specs). Confirm it preserves zero runtime dependencies and Tier 1 ACA-01..ACA-10 locks.
+    validations:
+      required: true
+
+  - type: textarea
+    id: examples
+    attributes:
+      label: Concrete before/after or positive and negative examples
+      description: >
+        Provide an anonymized flawed or triggering example and a safe counterpart that must NOT trigger.
+        Note potential false-positive risks if proposing a guard or verify-bib pattern.
+    validations:
+      required: true

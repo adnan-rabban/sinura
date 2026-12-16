@@ -1,0 +1,73 @@
+name: Bug report
+description: Report a bug, false positive, false negative, or eval regression in sinura skills, scripts, or CLI.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        For exploitable security vulnerabilities in `cli/`, `manuscript-guard.cjs`, `verify-bib.cjs`,
+        the `ACA-10` trust boundary, or GitHub Actions workflows, do not open a public issue.
+        Use GitHub Private Vulnerability Reporting per `SECURITY.md`.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - sinura core skill (skills/sinura/SKILL.md or resources/)
+        - sinura-structure (thesis, IMRaD, or rebuttal tracks)
+        - sinura-latex (Overleaf or .tex hygiene)
+        - manuscript-guard.cjs (offline check / ledger / self-test)
+        - verify-bib.cjs (opt-in .bib DOI/metadata verifier)
+        - CLI installer / TUI / --doctor (cli/)
+        - Standalone prompts (docs/sinura-office-prompt.md or docs/sinura-lite.md)
+        - Tests / CI
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Active mode (if applicable)
+      options:
+        - N/A (CLI or script only)
+        - during (drafting / revising)
+        - after (audit / review)
+        - defend (rebuttal / mock review)
+    validations:
+      required: false
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: Describe the bug, false positive/negative, or unexpected ACA-XX or script behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Include the command or prompt and a minimal anonymized snippet (never upload confidential unpublished manuscripts, datasets, or API keys).
+      placeholder: |
+        npx sinura check ./repro.tex --strict
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. actual behavior
+      description: Include relevant ACA-XX finding codes, JSON output fields, exit code, or validation error.
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: sinura version/commit, Node.js version, OS, and AI host (if skill-related).
+      placeholder: "sinura v1.x, Node 22.x, Windows 11 / Ubuntu 24.04 / macOS 15, Claude Code"
+    validations:
+      required: true

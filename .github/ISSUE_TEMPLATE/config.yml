@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability in sinura tooling
+    url: https://github.com/adnan-rabban/sinura/security/advisories/new
+    about: Use GitHub Private Vulnerability Reporting for exploitable bugs in cli/, manuscript-guard.cjs, verify-bib.cjs, ACA-10 trust boundaries, or GitHub Actions workflows (see SECURITY.md).
