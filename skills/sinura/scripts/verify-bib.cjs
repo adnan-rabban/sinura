@@ -25,7 +25,7 @@ const STRICT_DOI_RE = /^10\.\d{4,9}\/[^\s"<>]+$/i;
 const ARXIV_NEW_ID_RE = /^(\d{4}\.\d{4,5})(?:v\d+)?$/i;
 const ARXIV_OLD_ID_RE = /^([a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?$/i;
 const ARXIV_URL_RE =
-  /arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Za-z]{2})?\/\d{7})(?:v\d+)?(?:\.pdf)?(?:[?#\s)\]}]|$)/i;
+  /arxiv\.org\/(?:abs|pdf|html)\/(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Za-z]{2})?\/\d{7})(?:v\d+)?(?:\.pdf)?(?:[?#\s)\]}]|$)/i;
 
 function stripLatex(raw) {
   if (!raw) return "";
@@ -383,7 +383,7 @@ function parseBibEntries(text, relName = "references.bib") {
         advance(2);
         continue;
       }
-      if (c === '"' && openDelim === "{") {
+      if (c === '"' && openDelim === "{" && depth === 1) {
         inQuotes = !inQuotes;
         advance();
         continue;

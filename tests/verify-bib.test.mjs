@@ -576,3 +576,14 @@ test("Fase 12: Zenodo Concept/Software DOI year drift returns VERIFIED with note
   assert.equal(byKey.tensorflow_future.status, "METADATA_MISMATCH", "Future cited year on concept DOI must still fail");
   assert.equal(byKey.pinned_preprint.status, "METADATA_MISMATCH", "Pinned non-software versioned DOI must still catch year mismatch");
 });
+
+test("Fase 16: parseBibEntries preserves entries after braced inch quote and deriveArxivDoi supports arxiv.org/html/", () => {
+  const bib = [
+    '@article{inch2024, author = {A}, title = {A 15" Display Study}, year = {2024}}',
+    "@misc{html2025, author = {B}, title = {HTML Preprint}, year = {2025}, url = {https://arxiv.org/html/2501.01234v1}}",
+  ].join("\n");
+  const entries = verifyBib.parseBibEntries(bib, "refs.bib");
+  assert.equal(entries.length, 2, "Braced quote inside title must not swallow subsequent .bib entries");
+  assert.equal(entries[1].key, "html2025");
+  assert.equal(verifyBib.deriveArxivDoi(entries[1]), "10.48550/arXiv.2501.01234");
+});
