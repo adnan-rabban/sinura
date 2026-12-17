@@ -4,12 +4,12 @@ license: MIT
 compatibility: 'Zero-dependency Node.js >= 20 for local scripts/manuscript-guard.cjs; works offline or in-app (Word, Google Docs, web chat) without a terminal.'
 metadata:
   author: Adnan Rabbani
-  version: "1.3.1"
+  version: "1.3.2"
 description: 'Core academic integrity engine for sinura: 36-rule anti-slop filter (ACA-01 to ACA-36), rigor dials, 3-mode workflows (during, after, defend), Trust Boundary, Manuscript State Ledger, Adaptive Delivery Gate, and offline manuscript-guard.cjs validator. Invoke sinura as the single main entry point whenever writing, structuring, auditing, or defending academic manuscripts in Indonesian or English (skripsi, tesis, disertasi, tugas akhir, seminar proposal, abstracts, journal papers); loads sinura-structure and sinura-latex on demand.'
 ---
 # sinura
 
-> **sinura** (`v1.3.1`) Core Academic Integrity Engine (`ACA-01`–`ACA-36`) + Three-Mode Workflow (`during`, `after`, `defend`) + Offline Deterministic Validator (`scripts/manuscript-guard.cjs`).
+> **sinura** (`v1.3.2`) Core Academic Integrity Engine (`ACA-01`–`ACA-36`) + Three-Mode Workflow (`during`, `after`, `defend`) + Offline Deterministic Validator (`scripts/manuscript-guard.cjs`).
 
 Preventive anti-slop filter (`during`), read-only manuscript auditor (`after`), and peer-review/examiner rebuttal engine (`defend`) for scholarly writing in Indonesian (EYD V / KBBI) and academic English. Institutional and venue guidelines always take precedence; fabricated citations, invented metrics, and AI fluff are blocked.
 
