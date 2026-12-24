@@ -129,6 +129,35 @@ const version = pkg.version;
 const nodeMajorMatch = String(pkg.engines?.node || "").match(/(\d+)/);
 const expectedNodeMajor = nodeMajorMatch ? nodeMajorMatch[1] : null;
 
+// 0. Supply-chain guardrails: zero runtime dependencies & no npm lifecycle scripts
+const FORBIDDEN_LIFECYCLE_SCRIPTS = [
+  "preinstall",
+  "install",
+  "postinstall",
+  "preuninstall",
+  "uninstall",
+  "postuninstall",
+  "prepare",
+  "prepublish",
+  "prepublishOnly",
+  "prepack",
+  "postpack",
+];
+for (const depField of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+  if (pkg[depField] && Object.keys(pkg[depField]).length > 0) {
+    errors.push(`package.json must stay zero-dependency; unexpected entries in "${depField}"`);
+  }
+}
+if (!process.argv.includes("--allow-lifecycle-scripts") && pkg.scripts && typeof pkg.scripts === "object") {
+  for (const hook of FORBIDDEN_LIFECYCLE_SCRIPTS) {
+    if (Object.prototype.hasOwnProperty.call(pkg.scripts, hook)) {
+      errors.push(
+        `package.json declares forbidden lifecycle script "${hook}" (zero-lifecycle policy; pass --allow-lifecycle-scripts only if explicitly intended)`
+      );
+    }
+  }
+}
+
 // 1. JS syntax check across cli/, skills/, tests/
 for (const dirName of ["cli", "skills", "tests"]) {
   const absDir = path.join(ROOT, dirName);

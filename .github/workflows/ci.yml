@@ -6,11 +6,16 @@ on:
   pull_request:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   validate:
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -19,6 +24,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ matrix.node-version }}
@@ -26,6 +33,8 @@ jobs:
         run: npm run validate
       - name: Run manuscript-guard self-test and TDD suite
         run: npm run test:guard
+      - name: Run verify-bib offline mock test suite
+        run: npm run test:verify-bib
       - name: Run CLI integration tests and doctor smoke test
         run: |
           npm run test:cli

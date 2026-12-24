@@ -20,6 +20,7 @@ Briefly describe what this PR changes and why.
 ## Guardrail Checklist
 
 - [ ] Zero third-party runtime dependencies added to `package.json` (Node.js `>= 20`)
+- [ ] Zero npm lifecycle scripts (`preinstall`, `install`, `postinstall`, `prepare`, `prepublish*`, `prepack`/`postpack`) added to `package.json`
 - [ ] Tier 1 anti-fabrication locks (`ACA-01`–`ACA-10`) and placeholder locks (`[CITE-XX]`, `[DATA-XX]`, `[METHOD-XX]`, `[SPEC-XX]`, `[FIG-XX]`) remain intact
 - [ ] Skill word budgets (`<= 3,500` words per `SKILL.md`) and standalone doc budgets (`sinura-office-prompt.md <= 3,500` est. tokens; `sinura-lite.md <= 800` est. tokens / `<= 3,200` chars) pass
 - [ ] Frontmatter scalars containing `: ` are quoted for strict YAML 1.2 parsers
