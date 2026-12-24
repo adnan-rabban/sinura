@@ -1068,7 +1068,9 @@ function printUsage() {
   console.log(
     "Usage: node verify-bib.cjs <file.bib> [--strict] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]\n" +
       "\nOpt-in online BibTeX verification (Crossref -> DataCite -> doi.org/doiRA; OpenAlex/Crossref title fallback for missing DOIs).\n" +
-      "Set OPENALEX_API_KEY or pass --openalex-api-key for OpenAlex title lookup. Never runs during offline manuscript-guard.cjs check."
+      "Privacy: sends only .bib entry metadata (DOIs, reference titles, and author names — never manuscript prose) via HTTPS GET to allowlisted registries.\n" +
+      "API key: prefer the OPENALEX_API_KEY environment variable over --openalex-api-key (CLI flags may appear in process lists and shell history).\n" +
+      "Never runs during offline manuscript-guard.cjs check."
   );
 }
 

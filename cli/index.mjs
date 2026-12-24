@@ -49,9 +49,9 @@ function printHelp(themeMode) {
       `                                  --prose-lint --ignore-rule <ACA-XX,...>`,
       `${palette.accent("ledger <path>")}            Extract headings, equation labels & open placeholders`,
       `${palette.accent("self-test")}                Run built-in manuscript-guard unit tests`,
-      `${palette.accent("verify-bib <file.bib>")}    Opt-in online DOI/metadata verification (Crossref/DataCite/OpenAlex)`,
-      `                         Options: --strict --lookup-missing-doi --mailto <email>`,
-      `                                  --openalex-api-key <key> --timeout <ms> --json --pretty`,
+      `${palette.accent("verify-bib <file.bib>")}    Opt-in online .bib DOI/metadata check (Crossref/DataCite/OpenAlex)`,
+      `                         Options: --strict --lookup-missing-doi --mailto <email> --timeout <ms>`,
+      `                                  --json --pretty (prefer OPENALEX_API_KEY env over --openalex-api-key)`,
     ],
     palette
   );
