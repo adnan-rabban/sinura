@@ -23,6 +23,15 @@ function expandHomeDir(inputPath) {
   return inputPath;
 }
 
+function pathExistsOrSymlink(targetPath) {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function findExistingSkills({ dir, skillKeys, target, customDir, isGlobal }) {
   const existing = new Set();
   const skills = Array.isArray(skillKeys) ? skillKeys : [...skillKeys];
@@ -30,7 +39,7 @@ export function findExistingSkills({ dir, skillKeys, target, customDir, isGlobal
   if (customDir) {
     const root = path.resolve(dir, expandHomeDir(customDir));
     for (const sk of skills) {
-      if (fs.existsSync(path.join(root, sk))) existing.add(sk);
+      if (pathExistsOrSymlink(path.join(root, sk))) existing.add(sk);
     }
     return [...existing];
   }
@@ -41,7 +50,7 @@ export function findExistingSkills({ dir, skillKeys, target, customDir, isGlobal
     if (!TARGETS[tk]) continue;
     const root = isGlobal ? TARGETS[tk].globalDir() : path.join(dir, TARGETS[tk].rel);
     for (const sk of skills) {
-      if (fs.existsSync(path.join(root, sk))) existing.add(sk);
+      if (pathExistsOrSymlink(path.join(root, sk))) existing.add(sk);
     }
   }
   return [...existing];
@@ -83,6 +92,7 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
       chosenTarget: null,
       chosenCustomDir: null,
       pointerFile: null,
+      installFailed: false,
       summaryLines: [],
       warnMsg: "",
       auraPhase: 0,
@@ -287,7 +297,12 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
           body.push({ text: l, active: false });
         }
       } else if (state.screen === "done") {
-        body.push({ text: `${sym.ok} ${palette.boldFg("Installation complete")}`, active: false });
+        body.push({
+          text: state.installFailed
+            ? `${sym.warn} ${palette.amber("Installation blocked")}`
+            : `${sym.ok} ${palette.boldFg("Installation complete")}`,
+          active: false,
+        });
         body.push({ text: "", active: false });
         for (const l of state.summaryLines) {
           body.push({ text: l, active: false });
@@ -423,15 +438,22 @@ export function runTui({ pkg, dir, initialTheme = "dark", initialGlobal = false,
 
     function executeNow(appendPointer) {
       const palette = createPalette(state.themeMode);
-      state.summaryLines = onExecuteInstall({
-        skillKeys: skillKeysAll.filter((k) => state.selectedSkills.has(k)),
-        target: state.chosenTarget,
-        customDir: state.chosenCustomDir,
-        isGlobal: state.isGlobal,
-        update: state.confirmOverwrite,
-        appendPointer,
-        palette,
-      });
+      const sym = getSymbols(palette);
+      state.installFailed = false;
+      try {
+        state.summaryLines = onExecuteInstall({
+          skillKeys: skillKeysAll.filter((k) => state.selectedSkills.has(k)),
+          target: state.chosenTarget,
+          customDir: state.chosenCustomDir,
+          isGlobal: state.isGlobal,
+          update: state.confirmOverwrite,
+          appendPointer,
+          palette,
+        });
+      } catch (err) {
+        state.installFailed = true;
+        state.summaryLines = [`${sym.warn}  ${palette.amber(err && err.message ? err.message : String(err))}`];
+      }
       state.screen = "done";
       render();
     }

@@ -118,39 +118,148 @@ function parseArgs(argv) {
   return opts;
 }
 
-function copyDir(src, dest, cleanReplace = false) {
+function lstatSafe(targetPath) {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch (err) {
+    if (err && (err.code === "ENOENT" || err.code === "ENOTDIR")) return null;
+    throw err;
+  }
+}
+
+function normalizeForComparison(p) {
+  const resolved = path.resolve(p);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+export function isPathWithin(baseDir, candidatePath) {
+  const normBase = normalizeForComparison(baseDir);
+  const normCand = normalizeForComparison(candidatePath);
+  const rel = path.relative(normBase, normCand);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+export function assertNotSymlink(targetPath, label = targetPath) {
+  const st = lstatSafe(targetPath);
+  if (st && st.isSymbolicLink()) {
+    throw new Error(`Refusing to operate on symbolic link: ${label}`);
+  }
+  return st;
+}
+
+function resolveRealWithMissingTail(targetPath) {
+  const abs = path.resolve(targetPath);
+  const missing = [];
+  let cur = abs;
+  while (true) {
+    const st = lstatSafe(cur);
+    if (st !== null) {
+      const realCur = fs.realpathSync(cur);
+      return missing.length > 0 ? path.join(realCur, ...missing.reverse()) : realCur;
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) return abs;
+    missing.push(path.basename(cur));
+    cur = parent;
+  }
+}
+
+export function assertNoSymlinkEscape(baseDir, targetPath) {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(targetPath);
+  if (!isPathWithin(resolvedBase, resolvedTarget)) {
+    throw new Error(`Target path escapes intended root directory: ${targetPath}`);
+  }
+
+  const rel = path.relative(resolvedBase, resolvedTarget);
+  if (rel) {
+    let cur = resolvedBase;
+    for (const seg of rel.split(path.sep)) {
+      cur = path.join(cur, seg);
+      assertNotSymlink(cur);
+    }
+  } else {
+    assertNotSymlink(resolvedTarget);
+  }
+
+  const baseReal = resolveRealWithMissingTail(resolvedBase);
+  const targetReal = resolveRealWithMissingTail(resolvedTarget);
+  if (!isPathWithin(baseReal, targetReal)) {
+    throw new Error(`Resolved path escapes intended root directory via symlink: ${targetPath}`);
+  }
+}
+
+function resolveScopeBase(dir, destRoot, { isGlobal, customDir }) {
+  const resolvedRoot = path.resolve(destRoot);
+  if (customDir) {
+    const resolvedDir = path.resolve(dir);
+    if (isPathWithin(resolvedDir, resolvedRoot)) return resolvedDir;
+    const isHomeExpanded = customDir === "~" || customDir.startsWith("~/") || customDir.startsWith("~\\");
+    if (isHomeExpanded) {
+      const home = path.resolve(os.homedir());
+      if (isPathWithin(home, resolvedRoot)) return home;
+    }
+    assertNotSymlink(resolvedRoot);
+    return resolvedRoot;
+  }
+  if (isGlobal) {
+    const home = path.resolve(os.homedir());
+    if (isPathWithin(home, resolvedRoot)) return home;
+    if (process.platform === "win32" && process.env.APPDATA) {
+      const appData = path.resolve(process.env.APPDATA);
+      if (isPathWithin(appData, resolvedRoot)) return appData;
+    }
+    assertNotSymlink(resolvedRoot);
+    return resolvedRoot;
+  }
+  return path.resolve(dir);
+}
+
+function copyDir(src, dest, cleanReplace = false, baseDir = path.dirname(dest)) {
   const parent = path.dirname(dest);
+  assertNoSymlinkEscape(baseDir, parent);
+  assertNoSymlinkEscape(baseDir, dest);
   fs.mkdirSync(parent, { recursive: true });
-  if (!cleanReplace || !fs.existsSync(dest)) {
+  assertNoSymlinkEscape(baseDir, dest);
+  if (!cleanReplace || !lstatSafe(dest)) {
     fs.cpSync(src, dest, { recursive: true, force: true });
     return;
   }
   const tmp = path.join(parent, `.${path.basename(dest)}.tmp-${process.pid}-${Date.now()}`);
+  assertNoSymlinkEscape(baseDir, tmp);
   try {
     fs.cpSync(src, tmp, { recursive: true, force: true });
+    assertNoSymlinkEscape(baseDir, dest);
     fs.rmSync(dest, { recursive: true, force: true });
     try {
       fs.renameSync(tmp, dest);
     } catch (err) {
       if (err && (err.code === "EPERM" || err.code === "EBUSY" || err.code === "EXDEV")) {
+        assertNoSymlinkEscape(baseDir, dest);
         fs.cpSync(tmp, dest, { recursive: true, force: true });
       } else {
         throw err;
       }
     }
   } finally {
-    if (fs.existsSync(tmp)) {
+    if (lstatSafe(tmp)) {
+      assertNoSymlinkEscape(baseDir, tmp);
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   }
 }
 
-function appendPointerIfMissing(dir, pointerFile, skillKeys, palette) {
+export function appendPointerIfMissing(dir, pointerFile, skillKeys, palette) {
   const sym = getSymbols(palette);
-  const fullPath = path.join(dir, pointerFile);
+  const fullPath = path.resolve(dir, pointerFile);
+  assertNoSymlinkEscape(dir, fullPath);
+  const st = assertNotSymlink(fullPath);
   const marker = "## Academic Skills (sinura)";
   const block = `\n${marker}\n\nWhen writing, structuring, auditing, or defending academic manuscripts:\n1. Apply the installed academic skill(s): ${skillKeys.map((s) => `\`${s}\``).join(", ")} (invoke \`sinura\` as the single main entry point, or load \`sinura-structure\` / \`sinura-latex\` alongside it).\n2. Run \`node <sinura-skill-dir>/scripts/manuscript-guard.cjs check .\` during read-only audits to verify placeholders, prose hygiene, LaTeX tables/refs, and abstract word counts deterministically.\n`;
-  if (fs.existsSync(fullPath)) {
+  if (st) {
+    if (!st.isFile()) {
+      throw new Error(`Refusing to modify non-regular pointer file: ${pointerFile}`);
+    }
     const existing = fs.readFileSync(fullPath, "utf8");
     if (existing.includes(marker) || existing.includes("manuscript-guard.cjs")) {
       return `${sym.done}  ${pointerFile} ${palette.muted("already references sinura academic skills")}`;
@@ -158,30 +267,54 @@ function appendPointerIfMissing(dir, pointerFile, skillKeys, palette) {
     fs.appendFileSync(fullPath, block, "utf8");
     return `${sym.ok}  Appended pointer to ${palette.fg(pointerFile)}`;
   }
+  const parentDir = path.dirname(fullPath);
+  assertNoSymlinkEscape(dir, parentDir);
+  fs.mkdirSync(parentDir, { recursive: true });
+  assertNoSymlinkEscape(dir, fullPath);
   fs.writeFileSync(fullPath, `# Agent Instructions\n${block}`, "utf8");
   return `${sym.ok}  Created ${palette.fg(pointerFile)} with skill pointer`;
 }
 
-function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, uninstall, appendPointer, palette }) {
+export function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, uninstall, appendPointer, palette }) {
   const sym = getSymbols(palette);
   const destinations = customDir
-    ? [{ label: "custom", root: path.resolve(dir, expandHomeDir(customDir)), pointer: null }]
-    : resolveTargets(target).map((key) => ({
-        label: key,
-        root: isGlobal ? TARGETS[key].globalDir() : path.join(dir, TARGETS[key].rel),
-        pointer: isGlobal ? null : resolvePointerFile(dir, key),
-      }));
+    ? (() => {
+        const root = path.resolve(dir, expandHomeDir(customDir));
+        return [
+          {
+            label: "custom",
+            root,
+            baseDir: resolveScopeBase(dir, root, { isGlobal: false, customDir }),
+            pointer: null,
+          },
+        ];
+      })()
+    : resolveTargets(target).map((key) => {
+        const root = isGlobal ? TARGETS[key].globalDir() : path.join(dir, TARGETS[key].rel);
+        return {
+          label: key,
+          root,
+          baseDir: resolveScopeBase(dir, root, { isGlobal, customDir: null }),
+          pointer: isGlobal ? null : resolvePointerFile(dir, key),
+        };
+      });
 
   const summaryLines = [];
   const needsCore = !uninstall && !skillKeys.includes("sinura") && skillKeys.some((s) => s !== "sinura");
   const missingCoreTargets = [];
   for (const destInfo of destinations) {
+    assertNoSymlinkEscape(destInfo.baseDir, destInfo.root);
     for (const skillKey of skillKeys) {
       const src = path.join(SKILLS_ROOT, skillKey);
       const dest = path.join(destInfo.root, skillKey);
+      assertNoSymlinkEscape(destInfo.baseDir, dest);
+      const existingStat = assertNotSymlink(dest);
       if (uninstall) {
-        if (fs.existsSync(dest)) {
-          if (!fs.existsSync(path.join(dest, "SKILL.md"))) {
+        if (existingStat) {
+          const markerPath = path.join(dest, "SKILL.md");
+          assertNoSymlinkEscape(destInfo.baseDir, markerPath);
+          const markerStat = assertNotSymlink(markerPath);
+          if (!existingStat.isDirectory() || !markerStat || !markerStat.isFile()) {
             summaryLines.push(`${sym.warn}  Skipped ${palette.fg(skillKey)} ${palette.muted(`(no SKILL.md found in ${dest})`)}`);
           } else {
             fs.rmSync(dest, { recursive: true, force: true });
@@ -195,12 +328,15 @@ function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, un
       if (!fs.existsSync(src)) {
         throw new Error(`Skill source folder not found: ${src}`);
       }
-      const existed = fs.existsSync(dest);
+      const existed = existingStat !== null;
       if (existed && !update) {
         summaryLines.push(`${sym.done}  Exists ${palette.muted(`${skillKey} — pass --update to overwrite`)}`);
         continue;
       }
-      copyDir(src, dest, existed && update);
+      if (existed && !existingStat.isDirectory()) {
+        throw new Error(`Refusing to overwrite non-directory path: ${dest}`);
+      }
+      copyDir(src, dest, existed && update, destInfo.baseDir);
       const verb = existed ? "Updated" : "Installed";
       summaryLines.push(`${sym.ok}  ${verb} ${palette.fg(skillKey)} ${palette.muted(`-> ${dest}`)}`);
     }
@@ -514,4 +650,15 @@ async function main() {
   }
 }
 
-main();
+const IS_DIRECT_RUN = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+})();
+
+if (IS_DIRECT_RUN) {
+  main();
+}

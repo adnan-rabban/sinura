@@ -7,6 +7,13 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { SKILLS, TARGETS } from "../cli/targets.mjs";
 import { findExistingSkills } from "../cli/tui.mjs";
+import {
+  appendPointerIfMissing,
+  assertNoSymlinkEscape,
+  assertNotSymlink,
+  isPathWithin,
+} from "../cli/index.mjs";
+import { createPalette } from "../cli/theme.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -264,5 +271,116 @@ test("CLI verify-bib --help and offline placeholder/no-DOI .bib run cleanly in J
     assert.match(rPretty.stdout, /BibTeX Verification/);
     assert.match(rPretty.stdout, /SKIPPED_PLACEHOLDER/);
     assert.doesNotMatch(rPretty.stdout, /^\s*\{/);
+  });
+});
+
+function createDirLink(targetDir, linkPath) {
+  fs.symlinkSync(targetDir, linkPath, process.platform === "win32" ? "junction" : "dir");
+}
+
+function tryCreateFileLink(targetFile, linkPath) {
+  try {
+    fs.symlinkSync(targetFile, linkPath, "file");
+    return true;
+  } catch (err) {
+    if (process.platform === "win32" && (err.code === "EPERM" || err.code === "EACCES")) {
+      return false;
+    }
+    throw err;
+  }
+}
+
+test("Fase 17: path containment & symlink guards block parent/target/dangling symlinks on install, update, uninstall, custom-dir, and pointers", () => {
+  withTempDir((tmpRoot) => {
+    const proj = path.join(tmpRoot, "proj");
+    const outside = path.join(tmpRoot, "outside");
+    const siblingPrefix = path.join(tmpRoot, "proj2");
+    fs.mkdirSync(proj, { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    fs.mkdirSync(siblingPrefix, { recursive: true });
+
+    // 1. Lexical containment edge cases (sibling prefix & ..name folder)
+    assert.equal(isPathWithin(proj, path.join(proj, ".claude", "skills", "sinura")), true);
+    assert.equal(isPathWithin(proj, path.join(proj, "..dot-dir")), true);
+    assert.equal(isPathWithin(proj, siblingPrefix), false);
+    assert.equal(isPathWithin(proj, outside), false);
+    assert.throws(() => assertNoSymlinkEscape(proj, outside), /escapes intended root/);
+
+    // 2. Parent directory symlink/junction (.claude/skills -> outside): blocks install, --update, and --uninstall without touching outside
+    const outsideMarker = path.join(outside, "sinura", "SKILL.md");
+    fs.mkdirSync(path.dirname(outsideMarker), { recursive: true });
+    fs.writeFileSync(outsideMarker, "# precious outside file\n", "utf8");
+    fs.mkdirSync(path.join(proj, ".claude"), { recursive: true });
+    createDirLink(outside, path.join(proj, ".claude", "skills"));
+
+    const rParentInstall = runCli(["--skill", "sinura", "--target", "claude", "--dir", proj]);
+    assert.equal(rParentInstall.status, 1);
+    assert.match(rParentInstall.stderr, /symbolic link/i);
+
+    const rParentUpdate = runCli(["--skill", "sinura", "--target", "claude", "--dir", proj, "--update"]);
+    assert.equal(rParentUpdate.status, 1);
+    assert.match(rParentUpdate.stderr, /symbolic link/i);
+
+    const rParentUninstall = runCli(["--skill", "sinura", "--target", "claude", "--dir", proj, "--uninstall"]);
+    assert.equal(rParentUninstall.status, 1);
+    assert.match(rParentUninstall.stderr, /symbolic link/i);
+    assert.equal(fs.readFileSync(outsideMarker, "utf8"), "# precious outside file\n", "Outside target must remain untouched");
+
+    // 3. Direct skill folder symlink/junction (.cursor/skills/sinura -> outside/sinura) + uninstall guard
+    fs.mkdirSync(path.join(proj, ".cursor", "skills"), { recursive: true });
+    createDirLink(path.join(outside, "sinura"), path.join(proj, ".cursor", "skills", "sinura"));
+    assert.throws(() => assertNotSymlink(path.join(proj, ".cursor", "skills", "sinura")), /symbolic link/i);
+
+    const rDirectUninstall = runCli(["--skill", "sinura", "--target", "cursor", "--dir", proj, "--uninstall"]);
+    assert.equal(rDirectUninstall.status, 1);
+    assert.match(rDirectUninstall.stderr, /symbolic link/i);
+    assert.ok(fs.existsSync(outsideMarker), "Uninstall must refuse deleting through a direct symlink/junction");
+
+    // 4. Dangling symlink/junction on skill target must be detected by TUI helper and blocked on install
+    const deadTarget = path.join(tmpRoot, "to-be-removed");
+    fs.mkdirSync(deadTarget, { recursive: true });
+    fs.mkdirSync(path.join(proj, ".gemini", "skills"), { recursive: true });
+    createDirLink(deadTarget, path.join(proj, ".gemini", "skills", "sinura"));
+    fs.rmSync(deadTarget, { recursive: true, force: true });
+
+    assert.deepEqual(
+      findExistingSkills({ dir: proj, skillKeys: ["sinura"], target: "gemini", customDir: null, isGlobal: false }),
+      ["sinura"],
+      "TUI findExistingSkills must detect dangling symlinks via lstat"
+    );
+    const rDangling = runCli(["--skill", "sinura", "--target", "gemini", "--dir", proj]);
+    assert.equal(rDangling.status, 1);
+    assert.match(rDangling.stderr, /symbolic link/i);
+
+    // 5. Custom-dir symlink inside project (./evil-skills -> outside) blocked
+    createDirLink(outside, path.join(proj, "evil-skills"));
+    const rCustomLink = runCli(["--skill", "sinura", "--custom-dir", "./evil-skills", "--dir", proj]);
+    assert.equal(rCustomLink.status, 1);
+    assert.match(rCustomLink.stderr, /symbolic link/i);
+
+    // 6. Pointer file protection: parent .agents symlink (.agents/AGENTS.md) and direct file symlink (CLAUDE.md)
+    const palette = createPalette("dark", false);
+    const outsideSecret = path.join(outside, "secret.txt");
+    fs.writeFileSync(outsideSecret, "DO NOT MODIFY\n", "utf8");
+    createDirLink(outside, path.join(proj, ".agents"));
+    assert.throws(
+      () => appendPointerIfMissing(proj, ".agents/AGENTS.md", ["sinura"], palette),
+      /symbolic link/i
+    );
+    assert.ok(!fs.existsSync(path.join(outside, "AGENTS.md")), "Pointer write must not escape via .agents symlink");
+
+    const claudePtr = path.join(proj, "CLAUDE.md");
+    if (tryCreateFileLink(outsideSecret, claudePtr)) {
+      assert.throws(
+        () => appendPointerIfMissing(proj, "CLAUDE.md", ["sinura"], palette),
+        /symbolic link/i
+      );
+      assert.equal(fs.readFileSync(outsideSecret, "utf8"), "DO NOT MODIFY\n");
+    }
+
+    // 7. Legitimate pointer creation inside project still works cleanly
+    const msg = appendPointerIfMissing(proj, "GEMINI.md", ["sinura"], palette);
+    assert.match(msg, /Created/);
+    assert.match(fs.readFileSync(path.join(proj, "GEMINI.md"), "utf8"), /## Academic Skills \(sinura\)/);
   });
 });
