@@ -3,8 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const guardLib = require("../skills/sinura/scripts/manuscript-guard.cjs");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -385,28 +390,34 @@ test("bundled examples/ match expected flawed vs clean --strict outcomes", () =>
   assert.equal(cleanTex.json.mechanical_findings_count, 0);
 });
 
-test("P1-1: rejects unsupported single files (.docx/.pdf) and reports NO_FILES (never PASS) for directories without manuscripts", () => {
+test("P1-1: rejects unsupported single files (.pdf/.xlsx), rejects corrupt .docx, and reports NO_FILES (never PASS) for directories without manuscripts", () => {
   withTempDir((dir) => {
-    const docxPath = path.join(dir, "skripsi.docx");
-    fs.writeFileSync(docxPath, Buffer.from("PK\x03\x04fake-docx"));
-    const rDocx = runGuard(["check", docxPath]);
+    const corruptDocx = path.join(dir, "corrupt.docx");
+    fs.writeFileSync(corruptDocx, Buffer.from("PK\x03\x04fake-docx"));
+    const rDocx = runGuard(["check", corruptDocx]);
     assert.equal(rDocx.status, 1);
-    assert.match(rDocx.stderr, /Unsupported file extension "\.docx"/);
-    assert.match(rDocx.stderr, /pandoc/i);
+    assert.match(rDocx.stderr, /Invalid \.docx archive/i);
 
-    const pdfPath = path.join(dir, "paper.pdf");
+    const noFilesDir = path.join(dir, "unsupported-only");
+    fs.mkdirSync(noFilesDir);
+    const pdfPath = path.join(noFilesDir, "paper.pdf");
+    const xlsxPath = path.join(noFilesDir, "data.xlsx");
     fs.writeFileSync(pdfPath, "%PDF-1.7");
+    fs.writeFileSync(xlsxPath, "fake-xlsx");
     const rPdf = runGuard(["check", pdfPath]);
     assert.equal(rPdf.status, 1);
     assert.match(rPdf.stderr, /Unsupported file extension "\.pdf"/);
+    const rXlsx = runGuard(["check", xlsxPath]);
+    assert.equal(rXlsx.status, 1);
+    assert.match(rXlsx.stderr, /Unsupported file extension "\.xlsx"/);
 
     // Directory with only unsupported files must never report PASS
-    const rDir = runGuard(["check", dir]);
+    const rDir = runGuard(["check", noFilesDir]);
     assert.equal(rDir.status, 0);
     assert.equal(rDir.json.status, "NO_FILES");
     assert.equal(rDir.json.files_scanned, 0);
 
-    const rDirStrict = runGuard(["check", "--strict", dir]);
+    const rDirStrict = runGuard(["check", "--strict", noFilesDir]);
     assert.equal(rDirStrict.status, 1);
     assert.equal(rDirStrict.json.status, "NO_FILES");
   });
@@ -1440,4 +1451,162 @@ test("Fase 16: eliminates location/non-author-head/TODO-list/inline-code false p
     assert.equal(rTex.json.mechanical_findings_count, 0, `Both bib entries & \\texttt{foo---bar} must pass cleanly: ${JSON.stringify(rTex.json.mechanical_findings)}`);
     assert.equal(rTex.json.open_placeholders_count, 2);
   });
+});
+
+function crc32(buf) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc ^= buf[i];
+    for (let j = 0; j < 8; j++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function buildZip(entries) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const { name, data, method = 8 } of entries) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const rawBuf = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
+    const compBuf = method === 8 ? zlib.deflateRawSync(rawBuf) : rawBuf;
+    const sum = crc32(rawBuf);
+
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4);
+    lh.writeUInt16LE(0, 6);
+    lh.writeUInt16LE(method, 8);
+    lh.writeUInt32LE(sum, 14);
+    lh.writeUInt32LE(compBuf.length, 18);
+    lh.writeUInt32LE(rawBuf.length, 22);
+    lh.writeUInt16LE(nameBuf.length, 26);
+    lh.writeUInt16LE(0, 28);
+    localParts.push(lh, nameBuf, compBuf);
+
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0);
+    ch.writeUInt16LE(20, 4);
+    ch.writeUInt16LE(20, 6);
+    ch.writeUInt16LE(0, 8);
+    ch.writeUInt16LE(method, 10);
+    ch.writeUInt32LE(sum, 16);
+    ch.writeUInt32LE(compBuf.length, 20);
+    ch.writeUInt32LE(rawBuf.length, 24);
+    ch.writeUInt16LE(nameBuf.length, 28);
+    ch.writeUInt16LE(0, 30);
+    ch.writeUInt16LE(0, 32);
+    ch.writeUInt32LE(offset, 42);
+    centralParts.push(ch, nameBuf);
+    offset += lh.length + nameBuf.length + compBuf.length;
+  }
+  const cdBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+function buildSyntheticDocx(docXml, stylesXml = "") {
+  const entries = [{ name: "word/document.xml", data: docXml, method: 8 }];
+  if (stylesXml) entries.push({ name: "word/styles.xml", data: stylesXml, method: 0 });
+  return buildZip(entries);
+}
+
+test("Fase 21: native .docx reader scans abstracts, headings, Track Changes, Zotero fields, tables, prose parity, ledger, and skips ~$ lockfiles", () => {
+  withTempDir((dir) => {
+    const stylesXml = [
+      "<w:styles>",
+      '<w:style w:type="paragraph" w:styleId="BabStyle"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>',
+      '<w:style w:type="paragraph" w:styleId="KutipanInforman"><w:name w:val="Quote"/></w:style>',
+      "</w:styles>",
+    ].join("");
+
+    const cleanDocXml = [
+      '<?xml version="1.0" encoding="UTF-8"?><w:document><w:body>',
+      '<w:p><w:pPr><w:pStyle w:val="BabStyle"/></w:pPr><w:r><w:t>Abstrak</w:t></w:r></w:p>',
+      `<w:p><w:r><w:t>${Array(160).fill("penelitian").join(" ")}</w:t></w:r></w:p>`,
+      "<w:p><w:r><w:t>Kata Kunci: akurasi, evaluasi, sistem</w:t></w:r></w:p>",
+      '<w:p><w:pPr><w:pStyle w:val="BabStyle"/></w:pPr><w:r><w:t>Bab I Pendahuluan</w:t></w:r></w:p>',
+      "<w:p>" +
+        "<w:del><w:r><w:delText>Di era perkembangan teknologi saya memakai metode sempurna </w:delText></w:r></w:del>" +
+        "<w:ins><w:r><w:t>Pengujian dilakukan sesuai rancangan oleh </w:t></w:r></w:ins>" +
+        '<w:r><w:instrText> ADDIN ZOTERO_ITEM CSL_CITATION {"note":"TBD","title":"TODO"} </w:instrText></w:r>' +
+        "<w:r><w:t>Putra (2020) pada kumpulan data [DATA-01: akurasi].</w:t></w:r>" +
+        "</w:p>",
+      '<w:p><w:pPr><w:pStyle w:val="KutipanInforman"/></w:pPr><w:r><w:t>Saya merasa layanan &#8212; lebih cepat.</w:t></w:r></w:p>',
+      "<w:tbl>" +
+        "<w:tr><w:tc><w:p><w:r><w:t>Kode</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Pernyataan</w:t></w:r></w:p></w:tc></w:tr>" +
+        "<w:tr><w:tc><w:p><w:r><w:t>X1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Saya puas dengan sistem</w:t></w:r></w:p></w:tc></w:tr>" +
+        "<w:tr><w:tc><w:p><w:r><w:t>Penelitian Ini (2026)</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>91,4%</w:t></w:r></w:p></w:tc></w:tr>" +
+        "</w:tbl>",
+      '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Daftar Pustaka</w:t></w:r></w:p>',
+      "<w:p><w:r><w:t>Putra, A. (2020). Evaluasi Sistem Layanan. Jurnal TI.</w:t></w:r></w:p>",
+      "</w:body></w:document>",
+    ].join("");
+
+    const cleanFp = path.join(dir, "skripsi-clean.docx");
+    fs.writeFileSync(cleanFp, buildSyntheticDocx(cleanDocXml, stylesXml));
+    // MS Word lockfile in same directory must be ignored cleanly
+    fs.writeFileSync(path.join(dir, "~$skripsi-clean.docx"), Buffer.from("not-a-zip-lockfile"));
+
+    const rClean = runGuard(["check", dir, "--lang", "id", "--venue", "thesis", "--prose-lint", "--strict"]);
+    assert.equal(rClean.status, 0, `Unexpected findings: ${JSON.stringify(rClean.json?.mechanical_findings)}`);
+    assert.equal(rClean.json.files_scanned, 1, "Must scan skripsi-clean.docx and ignore ~$ lockfile");
+    assert.equal(rClean.json.status, "PASS-WITH-PLACEHOLDERS");
+    assert.equal(rClean.json.abstracts.length, 1);
+    assert.equal(rClean.json.abstracts[0].words, 160);
+    assert.equal(rClean.json.open_placeholders_count, 1);
+
+    const rLedger = runGuard(["ledger", cleanFp]);
+    assert.equal(rLedger.status, 0);
+    assert.ok(rLedger.json.sections.some((s) => s.title === "Bab I Pendahuluan"));
+    assert.equal(rLedger.json.open_placeholders.length, 1);
+
+    // Flawed .docx: catches short abstract, cosmic opener, XML em-dash &#8212;, EYD V, missing citation, TBD, and repeated opener
+    const flawedDocXml = [
+      "<w:document><w:body>",
+      '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Abstrak</w:t></w:r></w:p>',
+      "<w:p><w:r><w:t>Abstrak terlalu pendek.</w:t></w:r></w:p>",
+      "<w:p><w:r><w:t>Kata Kunci: a, b, c</w:t></w:r></w:p>",
+      '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Bab I</w:t></w:r></w:p>',
+      "<w:p><w:r><w:t>Oleh karena itu, dewasa ini metode sempurna &#8212; menganalisa data TBD (Hantu, 2023).</w:t></w:r></w:p>",
+      "<w:p><w:r><w:t>Oleh karena itu, pengujian diulang.</w:t></w:r></w:p>",
+      '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Daftar Pustaka</w:t></w:r></w:p>',
+      "<w:p><w:r><w:t>Putra, A. (2020). Judul.</w:t></w:r></w:p>",
+      "</w:body></w:document>",
+    ].join("");
+    const flawedFp = path.join(dir, "skripsi-flawed.docx");
+    fs.writeFileSync(flawedFp, buildSyntheticDocx(flawedDocXml));
+    const rFlawed = runGuard(["check", flawedFp, "--lang", "id", "--prose-lint", "--final"]);
+    assert.equal(rFlawed.status, 1);
+    const rules = new Set(rFlawed.json.mechanical_findings.map((f) => f.rule));
+    for (const expected of ["ACA-23", "ACA-24", "ACA-26", "ACA-30", "ACA-33", "ACA-34", "ACA-36"]) {
+      assert.ok(rules.has(expected), `Expected ${expected} on flawed .docx; got ${[...rules].join(", ")}`);
+    }
+  });
+});
+
+test("Fase 21: .docx ZIP security guards reject encrypted OLE2 Word files, missing document.xml, and ZIP bombs", () => {
+  // 1. Encrypted / legacy binary Word OLE2 header
+  const ole2 = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(64)]);
+  assert.throws(() => guardLib.extractDocxText(ole2), /Encrypted or legacy binary Word file/i);
+
+  // 2. Valid ZIP missing word/document.xml
+  const emptyZip = buildZip([{ name: "README.txt", data: "hello" }]);
+  assert.throws(() => guardLib.extractDocxText(emptyZip), /missing word\/document\.xml/i);
+
+  // 3. ZIP bomb guard: highly compressible XML exceeding bounded maxOutputBytes is rejected cleanly without OOM
+  const hugeXml = `<w:document><w:body><w:p><w:r><w:t>${"A".repeat(256 * 1024)}</w:t></w:r></w:p></w:body></w:document>`;
+  const bombDocx = buildSyntheticDocx(hugeXml);
+  assert.throws(
+    () => guardLib.extractDocxText(bombDocx, { maxOutputBytes: 16 * 1024 }),
+    /exceeds safety limit/i
+  );
 });

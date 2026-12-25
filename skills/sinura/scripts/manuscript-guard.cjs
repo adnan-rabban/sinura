@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * sinura manuscript-guard.cjs (v1.3.3)
- * Zero-dependency offline deterministic checker for academic manuscripts (.md / .tex / .txt / .qmd).
+ * Zero-dependency offline deterministic checker for academic manuscripts (.md / .tex / .txt / .qmd / .docx).
  * Subcommands: check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] [--ignore-rule ACA-XX,...], ledger <path>, self-test
  */
 
@@ -9,6 +9,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const zlib = require("node:zlib");
 
 const IGNORE_DIRS = new Set([
   ".git",
@@ -32,7 +33,10 @@ const IGNORE_NESTED_DIRS = new Set([
   ".github/modernize",
 ]);
 
-const SUPPORTED_EXTS = new Set([".md", ".tex", ".txt", ".qmd"]);
+const SUPPORTED_EXTS = new Set([".md", ".tex", ".txt", ".qmd", ".docx"]);
+const MAX_DOCX_BYTES = 25 * 1024 * 1024;
+const MAX_DOCX_XML_BYTES = 30 * 1024 * 1024;
+const MAX_ZIP_ENTRIES = 5000;
 const PRIMARY_BIB_TYPES = new Set(["article", "inproceedings", "conference"]);
 
 const EYD_V_REPLACEMENTS = Object.freeze({
@@ -217,13 +221,7 @@ function collectFiles(targetPath) {
     const ext = path.extname(abs).toLowerCase();
     if (!SUPPORTED_EXTS.has(ext)) {
       const supported = [...SUPPORTED_EXTS].join(", ");
-      const docxHint =
-        ext === ".docx"
-          ? ` Convert first with Pandoc (pandoc "${path.basename(abs)}" -t gfm --wrap=none -o draft.md) and scan the .md output.`
-          : "";
-      throw new Error(
-        `Unsupported file extension "${ext || "(none)"}": supported formats are ${supported}.${docxHint}`
-      );
+      throw new Error(`Unsupported file extension "${ext || "(none)"}": supported formats are ${supported}.`);
     }
     return [abs];
   }
@@ -237,6 +235,7 @@ function collectFiles(targetPath) {
         }
         walk(path.join(dir, entry.name));
       } else if (entry.isFile()) {
+        if (entry.name.startsWith("~$")) continue;
         const ext = path.extname(entry.name).toLowerCase();
         if (SUPPORTED_EXTS.has(ext)) {
           out.push(path.join(dir, entry.name));
@@ -246,6 +245,383 @@ function collectFiles(targetPath) {
   };
   walk(abs);
   return out.sort();
+}
+
+function extractZipEntry(buf, targetName, { maxInputBytes = MAX_DOCX_BYTES, maxOutputBytes = MAX_DOCX_XML_BYTES } = {}) {
+  if (!Buffer.isBuffer(buf) || buf.length < 22) {
+    throw new Error("Invalid .docx archive (file is empty or truncated).");
+  }
+  if (buf.length > maxInputBytes) {
+    throw new Error(`.docx file exceeds safety size limit (${Math.round(maxInputBytes / (1024 * 1024))} MB).`);
+  }
+  if (buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0) {
+    throw new Error(
+      "Encrypted or legacy binary Word file detected; remove password protection or save as an unencrypted .docx."
+    );
+  }
+
+  // Locate End of Central Directory (EOCD) record from end of buffer (max 64 KB comment)
+  const minPos = Math.max(0, buf.length - 65557);
+  let eocdPos = -1;
+  for (let i = buf.length - 22; i >= minPos; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      const commentLen = buf.readUInt16LE(i + 20);
+      if (i + 22 + commentLen === buf.length) {
+        eocdPos = i;
+        break;
+      }
+    }
+  }
+  if (eocdPos === -1) {
+    throw new Error("Invalid .docx archive (ZIP End of Central Directory record not found).");
+  }
+
+  const entryCount = buf.readUInt16LE(eocdPos + 10);
+  const cdSize = buf.readUInt32LE(eocdPos + 12);
+  const cdOffset = buf.readUInt32LE(eocdPos + 16);
+  if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+    throw new Error("Unsupported ZIP64 .docx archive.");
+  }
+  if (entryCount > MAX_ZIP_ENTRIES) {
+    throw new Error(`.docx archive exceeds maximum safe entry count (${MAX_ZIP_ENTRIES}).`);
+  }
+  if (cdOffset + cdSize > eocdPos) {
+    throw new Error("Corrupted .docx archive (ZIP Central Directory out of bounds).");
+  }
+
+  const wanted = targetName.replace(/^\/+/, "").toLowerCase();
+  let pos = cdOffset;
+  for (let n = 0; n < entryCount; n++) {
+    if (pos + 46 > cdOffset + cdSize || buf.readUInt32LE(pos) !== 0x02014b50) {
+      throw new Error("Corrupted .docx archive (invalid ZIP Central Directory entry).");
+    }
+    const flags = buf.readUInt16LE(pos + 8);
+    const method = buf.readUInt16LE(pos + 10);
+    const compSize = buf.readUInt32LE(pos + 20);
+    const uncompSize = buf.readUInt32LE(pos + 24);
+    const nameLen = buf.readUInt16LE(pos + 28);
+    const extraLen = buf.readUInt16LE(pos + 30);
+    const commentLen = buf.readUInt16LE(pos + 32);
+    const localHeaderOffset = buf.readUInt32LE(pos + 42);
+    const nameEnd = pos + 46 + nameLen;
+    if (nameEnd + extraLen + commentLen > cdOffset + cdSize) {
+      throw new Error("Corrupted .docx archive (ZIP entry metadata truncated).");
+    }
+    const entryName = buf.subarray(pos + 46, nameEnd).toString("utf8").replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+    pos = nameEnd + extraLen + commentLen;
+
+    if (entryName !== wanted) continue;
+    if ((flags & 1) !== 0) {
+      throw new Error("Encrypted .docx archive is not supported; remove password protection first.");
+    }
+    if (uncompSize > maxOutputBytes) {
+      throw new Error(`Decompressed .docx XML exceeds safety limit (${Math.round(maxOutputBytes / (1024 * 1024))} MB).`);
+    }
+    if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new Error("Corrupted .docx archive (invalid ZIP local file header).");
+    }
+    const lhNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+    const lhExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen;
+    if (dataStart + compSize > buf.length) {
+      throw new Error("Corrupted .docx archive (compressed entry data truncated).");
+    }
+    const compData = buf.subarray(dataStart, dataStart + compSize);
+    if (method === 0) {
+      if (compData.length > maxOutputBytes) {
+        throw new Error(`Decompressed .docx XML exceeds safety limit (${Math.round(maxOutputBytes / (1024 * 1024))} MB).`);
+      }
+      return compData;
+    }
+    if (method === 8) {
+      try {
+        return zlib.inflateRawSync(compData, { maxOutputLength: maxOutputBytes });
+      } catch (err) {
+        if (err && (err.code === "ERR_BUFFER_TOO_LARGE" || /maxOutputLength/i.test(String(err.message)))) {
+          throw new Error(
+            `Decompressed .docx XML exceeds safety limit (${Math.round(maxOutputBytes / (1024 * 1024))} MB; possible ZIP bomb).`
+          );
+        }
+        throw new Error(`Failed to decompress .docx entry "${targetName}": ${err.message}`);
+      }
+    }
+    throw new Error(`Unsupported ZIP compression method (${method}) in .docx archive.`);
+  }
+  return null;
+}
+
+function decodeXmlEntities(str) {
+  return String(str || "")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const cp = Number.parseInt(hex, 16);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const cp = Number.parseInt(dec, 10);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function findNextValidTag(xml, lowerXml, openPrefix, fromPos) {
+  let pos = fromPos;
+  const pLen = openPrefix.length;
+  while (pos < xml.length) {
+    const idx = lowerXml.indexOf(openPrefix, pos);
+    if (idx === -1) return -1;
+    const ch = xml[idx + pLen];
+    if (ch === ">" || ch === "/" || ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      return idx;
+    }
+    pos = idx + pLen;
+  }
+  return -1;
+}
+
+function extractSingleBalancedElement(xml, lowerXml, startIdx, tagName) {
+  const openPrefix = `<${tagName.toLowerCase()}`;
+  const closeToken = `</${tagName.toLowerCase()}>`;
+  const openEnd = xml.indexOf(">", startIdx);
+  if (openEnd === -1) return null;
+  if (xml[openEnd - 1] === "/") {
+    return { start: startIdx, end: openEnd + 1, inner: "" };
+  }
+  let depth = 1;
+  let scan = openEnd + 1;
+  while (scan < xml.length && depth > 0) {
+    const nOpen = findNextValidTag(xml, lowerXml, openPrefix, scan);
+    const nClose = lowerXml.indexOf(closeToken, scan);
+    if (nClose === -1) {
+      scan = xml.length;
+      break;
+    }
+    if (nOpen !== -1 && nOpen < nClose) {
+      const gt = xml.indexOf(">", nOpen);
+      if (gt === -1) {
+        scan = xml.length;
+        break;
+      }
+      if (xml[gt - 1] !== "/") depth += 1;
+      scan = gt + 1;
+    } else {
+      depth -= 1;
+      scan = nClose + closeToken.length;
+    }
+  }
+  const innerEnd = Math.max(openEnd + 1, scan - closeToken.length);
+  return { start: startIdx, end: scan, inner: xml.slice(openEnd + 1, innerEnd) };
+}
+
+function stripXmlBalancedBlocks(xml, tagNames) {
+  let out = xml;
+  for (const tag of tagNames) {
+    const openPrefix = `<${tag.toLowerCase()}`;
+    const lowerOut = out.toLowerCase();
+    let result = "";
+    let cursor = 0;
+    while (cursor < out.length) {
+      const idx = findNextValidTag(out, lowerOut, openPrefix, cursor);
+      if (idx === -1) break;
+      result += out.slice(cursor, idx);
+      const elem = extractSingleBalancedElement(out, lowerOut, idx, tag);
+      if (!elem) {
+        cursor = out.length;
+        break;
+      }
+      cursor = elem.end;
+    }
+    result += out.slice(cursor);
+    out = result;
+  }
+  return out;
+}
+
+function inferStyleRole(styleName) {
+  const s = String(styleName || "").trim();
+  if (!s) return null;
+  const hm =
+    s.match(/^(?:heading|judul|bab|head)\s*[-_]?\s*([1-6])$/i) ||
+    s.match(/^h([1-6])$/i);
+  if (hm) return { headingLevel: Number.parseInt(hm[1], 10), isQuote: false };
+  if (/^(?:title|judul)$/i.test(s)) return { headingLevel: 1, isQuote: false };
+  if (/(?:^|\b)(?:quote|blockquote|intense\s*quote|block\s*text|kutipan)(?:\b|$)/i.test(s)) {
+    return { headingLevel: 0, isQuote: true };
+  }
+  return null;
+}
+
+function parseDocxStylesMap(stylesXml) {
+  const map = new Map();
+  if (!stylesXml) return map;
+  const styleRe = /<w:style\b([^>]*)>([\s\S]*?)<\/w:style>/gi;
+  let m;
+  while ((m = styleRe.exec(stylesXml)) !== null) {
+    const idMatch = m[1].match(/\bw:styleId="([^"]+)"/i);
+    if (!idMatch) continue;
+    const styleId = decodeXmlEntities(idMatch[1]).toLowerCase();
+    const inner = m[2];
+    const nameMatch = inner.match(/<w:name\b[^>]*\bw:val="([^"]+)"/i);
+    const basedOnMatch = inner.match(/<w:basedOn\b[^>]*\bw:val="([^"]+)"/i);
+    const outlineMatch = inner.match(/<w:outlineLvl\b[^>]*\bw:val="([0-5])"/i);
+    let role =
+      inferStyleRole(nameMatch ? decodeXmlEntities(nameMatch[1]) : "") ||
+      inferStyleRole(idMatch[1]) ||
+      inferStyleRole(basedOnMatch ? decodeXmlEntities(basedOnMatch[1]) : "");
+    if (!role && outlineMatch) {
+      role = { headingLevel: Number.parseInt(outlineMatch[1], 10) + 1, isQuote: false };
+    }
+    if (role) map.set(styleId, role);
+  }
+  return map;
+}
+
+function extractBalancedElements(xml, tagName) {
+  const items = [];
+  const lowerXml = xml.toLowerCase();
+  const openPrefix = `<${tagName.toLowerCase()}`;
+  let pos = 0;
+  while (pos < xml.length) {
+    const start = findNextValidTag(xml, lowerXml, openPrefix, pos);
+    if (start === -1) break;
+    const elem = extractSingleBalancedElement(xml, lowerXml, start, tagName);
+    if (!elem) break;
+    items.push(elem);
+    pos = elem.end;
+  }
+  return items;
+}
+
+function extractParagraphInfo(pInner, styleMap, { singleLine = false } = {}) {
+  let headingLevel = 0;
+  let isQuote = false;
+  const pPrMatch = pInner.match(/<w:pPr\b[^>]*>([\s\S]*?)<\/w:pPr>/i);
+  if (pPrMatch) {
+    const pPr = pPrMatch[1];
+    const styleMatch = pPr.match(/<w:pStyle\b[^>]*\bw:val="([^"]+)"/i);
+    if (styleMatch) {
+      const rawStyle = decodeXmlEntities(styleMatch[1]);
+      const role = styleMap.get(rawStyle.toLowerCase()) || inferStyleRole(rawStyle);
+      if (role) {
+        headingLevel = role.headingLevel;
+        isQuote = role.isQuote;
+      }
+    }
+    if (headingLevel === 0) {
+      const outlineMatch = pPr.match(/<w:outlineLvl\b[^>]*\bw:val="([0-5])"/i);
+      if (outlineMatch) headingLevel = Number.parseInt(outlineMatch[1], 10) + 1;
+    }
+  }
+
+  let text = "";
+  const tokenRe = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:(tab|br|cr|noBreakHyphen)\b[^>]*\/?>/gi;
+  let tm;
+  while ((tm = tokenRe.exec(pInner)) !== null) {
+    if (tm[1] !== undefined) {
+      text += decodeXmlEntities(tm[1]);
+    } else {
+      const kind = tm[2].toLowerCase();
+      if (kind === "tab") text += " ";
+      else if (kind === "nobreakhyphen") text += "-";
+      else text += singleLine ? " " : "\n";
+    }
+  }
+  return { text, headingLevel, isQuote };
+}
+
+function convertDocxXmlToText(docXml, stylesXml = "") {
+  const styleMap = parseDocxStylesMap(stylesXml);
+  const bodyMatch = docXml.match(/<w:body\b[^>]*>([\s\S]*?)<\/w:body>/i);
+  let body = bodyMatch ? bodyMatch[1] : docXml;
+  body = body.replace(/<!--[\s\S]*?-->/g, "");
+  body = stripXmlBalancedBlocks(body, ["w:del", "w:delText", "w:instrText", "w:fldData", "mc:Fallback"]);
+
+  // Walk top-level <w:p> and <w:tbl> blocks in document order
+  const lines = [];
+  const lowerBody = body.toLowerCase();
+  let pos = 0;
+
+  while (pos < body.length) {
+    const nextP = findNextValidTag(body, lowerBody, "<w:p", pos);
+    const nextTbl = findNextValidTag(body, lowerBody, "<w:tbl", pos);
+    if (nextP === -1 && nextTbl === -1) break;
+
+    const chosen =
+      nextP !== -1 && (nextTbl === -1 || nextP < nextTbl)
+        ? { tag: "w:p", idx: nextP }
+        : { tag: "w:tbl", idx: nextTbl };
+
+    const elem = extractSingleBalancedElement(body, lowerBody, chosen.idx, chosen.tag);
+    if (!elem) break;
+    pos = elem.end;
+
+    if (chosen.tag === "w:p") {
+      const info = extractParagraphInfo(elem.inner, styleMap, { singleLine: false });
+      const trimmed = info.text.trim();
+      if (!trimmed) {
+        if (lines.length > 0 && lines[lines.length - 1] !== "") lines.push("");
+        continue;
+      }
+      if (info.headingLevel > 0) {
+        const cleanHead = trimmed.replace(/\s+/g, " ");
+        lines.push(`${"#".repeat(Math.min(6, info.headingLevel))} ${cleanHead}`);
+        lines.push("");
+      } else if (info.isQuote) {
+        for (const sub of trimmed.split(/\r?\n/)) {
+          const s = sub.trim();
+          if (s) lines.push(`> ${s}`);
+        }
+        lines.push("");
+      } else {
+        for (const sub of info.text.split(/\r?\n/)) {
+          lines.push(sub.trim());
+        }
+        lines.push("");
+      }
+    } else {
+      const rows = extractBalancedElements(elem.inner, "w:tr");
+      let emittedRow = false;
+      for (const row of rows) {
+        const cells = extractBalancedElements(row.inner, "w:tc").map((cell) => {
+          const cellParas = extractBalancedElements(cell.inner, "w:p")
+            .map((p) => extractParagraphInfo(p.inner, styleMap, { singleLine: true }).text.replace(/\s+/g, " ").trim())
+            .filter(Boolean);
+          return cellParas.join(" ").replace(/\|/g, "/");
+        });
+        if (cells.some((c) => c.length > 0)) {
+          lines.push(`| ${cells.join(" | ")} |`);
+          emittedRow = true;
+        }
+      }
+      if (emittedRow) lines.push("");
+    }
+  }
+
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+}
+
+function extractDocxText(buffer, options = {}) {
+  const docBuf = extractZipEntry(buffer, "word/document.xml", options);
+  if (!docBuf) {
+    throw new Error("Invalid .docx archive (missing word/document.xml).");
+  }
+  const stylesBuf = extractZipEntry(buffer, "word/styles.xml", options);
+  return convertDocxXmlToText(docBuf.toString("utf8"), stylesBuf ? stylesBuf.toString("utf8") : "");
+}
+
+function readManuscriptText(filePath, ext) {
+  if (ext === ".docx") {
+    const st = fs.statSync(filePath);
+    if (st.size > MAX_DOCX_BYTES) {
+      throw new Error(`.docx file exceeds safety size limit (${Math.round(MAX_DOCX_BYTES / (1024 * 1024))} MB): ${path.basename(filePath)}`);
+    }
+    return extractDocxText(fs.readFileSync(filePath));
+  }
+  return fs.readFileSync(filePath, "utf8");
 }
 
 function detectYamlFrontmatterEnd(lines) {
@@ -1715,7 +2091,8 @@ function scanTarget(targetPath, options = {}) {
     const rel = path.relative(root, fp) || path.basename(fp);
     const ext = path.extname(fp).toLowerCase();
     if (ext === ".tex") aggregate.texFilesCount += 1;
-    const res = scanText(fs.readFileSync(fp, "utf8"), rel, ext, options);
+    const text = readManuscriptText(fp, ext);
+    const res = scanText(text, rel, ext === ".docx" ? ".md" : ext, options);
     aggregate.placeholders.push(...res.placeholders);
     aggregate.findings.push(...res.findings);
     for (const l of res.labels) aggregate.labels.add(l);
@@ -2312,6 +2689,27 @@ function runSelfTest() {
   const r16Tex = scanText("Rujukan \\citep{NEEDED_01} dan \\cite{valid2024, NEEDED_02}.\n", "f16.tex", ".tex");
   assert(r16Tex.placeholders.length === 2, "should track NEEDED_* inside \\citep and multi-key \\cite");
 
+  // 17. Fase 21: native OOXML .docx conversion (headings, Track Changes del/ins, Zotero instrText, tables, quotes, XML entities)
+  const sampleDocXml = [
+    "<w:document><w:body>",
+    "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Abstrak</w:t></w:r></w:p>",
+    `<w:p><w:r><w:t>${Array(155).fill("evaluasi").join(" ")}</w:t></w:r></w:p>`,
+    "<w:p><w:r><w:t>Kata Kunci: akurasi, metode, sistem</w:t></w:r></w:p>",
+    "<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>Bab I Pendahuluan</w:t></w:r></w:p>",
+    "<w:p><w:del><w:r><w:delText>Dewasa ini metode revolusioner </w:delText></w:r></w:del><w:ins><w:r><w:t>Evaluasi dilakukan </w:t></w:r></w:ins><w:r><w:instrText>ADDIN ZOTERO_ITEM CSL_CITATION {\"note\":\"TBD\"}</w:instrText></w:r><w:r><w:t>oleh Putra (2020) dan [DATA-01: skor].</w:t></w:r></w:p>",
+    "<w:p><w:pPr><w:pStyle w:val=\"Quote\"/></w:pPr><w:r><w:t>Kutipan &#8212; oleh informan saya.</w:t></w:r></w:p>",
+    "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Penelitian Ini (2026)</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>91,4%</w:t></w:r></w:p></w:tc></w:tr></w:tbl>",
+    "<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>Daftar Pustaka</w:t></w:r></w:p>",
+    "<w:p><w:r><w:t>Putra, A. (2020). Evaluasi Sistem. Jurnal TI.</w:t></w:r></w:p>",
+    "</w:body></w:document>",
+  ].join("");
+  const docxConverted = convertDocxXmlToText(sampleDocXml);
+  const r17 = scanText(docxConverted, "skripsi.docx", ".md", { lang: "id", venue: "thesis" });
+  assert(r17.abstracts.length === 1 && r17.abstracts[0].words === 155, "DOCX abstract should count 155 words");
+  assert(r17.findings.length === 0, "DOCX deleted slop, Zotero instrText TBD, quote em-dash/saya, and ACA-13 table row must produce 0 findings");
+  assert(r17.placeholders.length === 1 && r17.placeholders[0].token === "[DATA-01: skor]", "DOCX should preserve active placeholders");
+  assert(r17.sections.some((s) => s.title === "Bab I Pendahuluan"), "DOCX headings should register in ledger sections");
+
   return { status: "ok", tests_passed: passed };
 }
 
@@ -2488,8 +2886,10 @@ function main() {
 
 module.exports = {
   collectFiles,
+  convertDocxXmlToText,
   countWords,
   extractAbstracts,
+  extractDocxText,
   parseBibContent,
   runCheck,
   runLedger,
