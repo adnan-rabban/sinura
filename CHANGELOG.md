@@ -2,6 +2,13 @@
 
 All notable changes to `sinura` are documented in this file.
 
+## [1.3.3] - 2026-12-25
+
+### Security & Hardening
+- **Installer symlink & path-escape guards (`cli/index.mjs`, `cli/tui.mjs`):** Added cross-platform `isPathWithin`, `assertNotSymlink`, and `assertNoSymlinkEscape` checks (`lstat` + `realpath` containment) across install, `--update`, `--uninstall`, `--custom-dir`, and agent pointer files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/AGENTS.md`), plus dangling-symlink detection and error handling in TUI mode and cross-platform symlink/junction tests in `tests/cli.test.mjs`.
+- **CI/CD & supply-chain guardrails (`.github/workflows/`, `tests/validate-skills.mjs`):** Added the missing `npm run test:verify-bib` step to `ci.yml`, set `persist-credentials: false`, top-level `permissions: {}`, and `concurrency` groups on both workflows, isolated `release.yml` into `verify` (`contents: read`) -> `publish` (`contents: write`, `id-token: write`) with automated `SHA256SUMS.txt` release checksums, and locked zero runtime dependencies plus forbidden npm lifecycle scripts (`preinstall`/`install`/`postinstall`/`prepare`/`prepublish*`/`prepack`/`postpack`) in `tests/validate-skills.mjs` and `.github/PULL_REQUEST_TEMPLATE.md`.
+- **Canonical prompt transparency, API key hygiene & privacy disclosure (`README.md`, `SECURITY.md`, `--help`):** Documented the npm tarball (with OIDC provenance) as the immutable canonical source alongside `SHA256SUMS.txt` verification on GitHub Releases, recommended `OPENALEX_API_KEY` env vars over `--openalex-api-key` CLI flags, and stated explicitly that opt-in `verify-bib` transmits only `.bib` citation metadata (never manuscript prose) via HTTPS GET.
+
 ## [1.3.2] - 2026-12-17
 
 ### Fixed

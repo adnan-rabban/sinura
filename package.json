@@ -1,6 +1,6 @@
 {
   "name": "sinura",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Modular academic integrity skills (sinura, sinura-structure, sinura-latex) with offline manuscript-guard validator for AI coding agents.",
   "type": "module",
   "license": "MIT",
