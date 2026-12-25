@@ -2237,7 +2237,18 @@ function runBibtexParityAndMetrics(agg, options = {}) {
       bibEntries.push(e);
       bibKeys.add(e.key);
       const lower = e.key.toLowerCase();
-      if (!bibKeysLower.has(lower)) bibKeysLower.set(lower, e);
+      if (!bibKeysLower.has(lower)) {
+        bibKeysLower.set(lower, e);
+      } else if (!/^NEEDED_/i.test(e.key)) {
+        const first = bibKeysLower.get(lower);
+        agg.findings.push({
+          file: e.file,
+          line: e.line,
+          rule: "ACA-33",
+          severity: "warning",
+          message: `Duplicate BibTeX entry key "${e.key}": already defined at ${first.file}:${first.line}.`,
+        });
+      }
     }
   }
 

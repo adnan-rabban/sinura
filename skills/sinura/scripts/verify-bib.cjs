@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * sinura verify-bib.cjs (v1.3.3)
- * Opt-in, zero-dependency BibTeX registry verifier via Crossref, DataCite, DOI RA, and OpenAlex.
+ * Opt-in, zero-dependency BibTeX (.bib) and RIS (.ris) registry verifier via Crossref, DataCite, DOI RA, and OpenAlex.
  * Strictly separate from offline manuscript-guard.cjs: makes HTTPS requests ONLY when invoked explicitly.
- * Usage: node verify-bib.cjs <file.bib> [--strict] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]
+ * Usage: node verify-bib.cjs <file.bib|file.ris> [--strict] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]
  */
 
 "use strict";
@@ -435,6 +435,191 @@ function parseBibEntries(text, relName = "references.bib") {
   }
 
   return entries;
+}
+
+const RIS_TYPE_MAP = Object.freeze({
+  JOUR: "article",
+  EJOUR: "article",
+  JFULL: "article",
+  CONF: "inproceedings",
+  CPAPER: "inproceedings",
+  BOOK: "book",
+  EBOOK: "book",
+  CHAP: "inbook",
+  ECHAP: "inbook",
+  THES: "phdthesis",
+  RPRT: "techreport",
+  COMP: "software",
+  DATA: "dataset",
+  ELEC: "online",
+  GEN: "misc",
+  UNPB: "unpublished",
+});
+
+function parseRisEntries(text, relName = "references.ris") {
+  const cleanText = String(text || "").replace(/^\uFEFF/, "");
+  const lines = cleanText.split(/\r?\n/);
+  const entries = [];
+  let current = null;
+  let lastTag = null;
+  let recordIdx = 0;
+
+  const flush = () => {
+    if (!current) return;
+    const hasPayload =
+      Boolean(current.title) ||
+      Boolean(current.doi) ||
+      current.authors.length > 0 ||
+      current.editors.length > 0 ||
+      Boolean(current.url);
+    if (hasPayload) {
+      recordIdx += 1;
+      const authorField = (current.authors.length > 0 ? current.authors : current.editors).join(" and ");
+      const yearRaw = current.py || current.y1 || current.da || "";
+      const ym = yearRaw.match(/\b(\d{4})\b/);
+      const year = ym ? Number.parseInt(ym[1], 10) : null;
+      const surnameSlug = extractFirstAuthorSurname(authorField).replace(/[^a-z0-9]+/g, "");
+      const key =
+        current.id ||
+        `ris_${recordIdx}_${surnameSlug || "entry"}${year !== null ? year : ""}`;
+      entries.push({
+        key,
+        type: RIS_TYPE_MAP[current.ty] || "misc",
+        file: relName,
+        line: current.line,
+        title: current.title.trim(),
+        author: authorField,
+        year,
+        doi: current.doi.trim(),
+        url: current.url.trim(),
+        eprint: "",
+        archivePrefix: "",
+        eprintType: "",
+        primaryClass: "",
+        howpublished: "",
+      });
+    }
+    current = null;
+    lastTag = null;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1;
+    const rawLine = lines[i];
+    const m = rawLine.match(/^([A-Z0-9]{2})\s{1,2}-(?:\s+(.*)|\s*)$/);
+    if (!m) {
+      if (current && rawLine.trim() && (lastTag === "TI" || lastTag === "T1" || lastTag === "CT")) {
+        current.title = `${current.title} ${rawLine.trim()}`.trim();
+      }
+      continue;
+    }
+
+    const tag = m[1];
+    const val = (m[2] || "").trim();
+
+    if (tag === "TY") {
+      flush();
+      current = {
+        ty: val.toUpperCase(),
+        line: lineNo,
+        id: "",
+        title: "",
+        authors: [],
+        editors: [],
+        py: "",
+        y1: "",
+        da: "",
+        doi: "",
+        url: "",
+      };
+      lastTag = tag;
+      continue;
+    }
+
+    if (tag === "ER") {
+      flush();
+      continue;
+    }
+
+    if (!current) continue;
+    lastTag = tag;
+
+    if (tag === "ID" && val && !current.id) {
+      current.id = val;
+    } else if ((tag === "TI" || tag === "T1" || tag === "CT") && val) {
+      if (!current.title) current.title = val;
+    } else if ((tag === "AU" || tag === "A1") && val) {
+      current.authors.push(val);
+    } else if ((tag === "ED" || tag === "A2") && val) {
+      current.editors.push(val);
+    } else if (tag === "PY" && val && !current.py) {
+      current.py = val;
+    } else if (tag === "Y1" && val && !current.y1) {
+      current.y1 = val;
+    } else if (tag === "DA" && val && !current.da) {
+      current.da = val;
+    } else if (tag === "DO" && val && !current.doi) {
+      current.doi = val;
+    } else if (tag === "M3" && val && !current.doi && /(?:doi\.org\/|^doi:\s*|^10\.\d{4,9}\/)/i.test(val)) {
+      current.doi = val;
+    } else if ((tag === "UR" || tag === "L1" || tag === "L2") && val) {
+      if (!current.doi && /doi\.org\/10\.\d{4,9}\//i.test(val)) {
+        current.doi = val;
+      }
+      if (!current.url) current.url = val;
+    }
+  }
+
+  flush();
+  return entries;
+}
+
+function detectDuplicates(entries) {
+  const keyGroups = new Map();
+  const doiGroups = new Map();
+
+  for (const e of entries) {
+    if (!e || /^NEEDED_/i.test(e.key || "")) continue;
+    const lowerKey = String(e.key || "").toLowerCase();
+    if (lowerKey) {
+      if (!keyGroups.has(lowerKey)) keyGroups.set(lowerKey, []);
+      keyGroups.get(lowerKey).push(e);
+    }
+    const rawDoi = e.doi || deriveArxivDoi(e) || "";
+    if (rawDoi) {
+      const info = normalizeDoi(rawDoi);
+      if (info.valid) {
+        const lowerDoi = info.normalized.toLowerCase();
+        if (!doiGroups.has(lowerDoi)) doiGroups.set(lowerDoi, { doi: info.normalized, entries: [] });
+        doiGroups.get(lowerDoi).entries.push(e);
+      }
+    }
+  }
+
+  const duplicate_keys = [];
+  for (const group of keyGroups.values()) {
+    if (group.length > 1) {
+      duplicate_keys.push({
+        key: group[0].key,
+        count: group.length,
+        lines: group.map((e) => e.line),
+      });
+    }
+  }
+
+  const duplicate_dois = [];
+  for (const { doi, entries: group } of doiGroups.values()) {
+    if (group.length > 1) {
+      duplicate_dois.push({
+        doi,
+        count: group.length,
+        keys: group.map((e) => e.key),
+        lines: group.map((e) => e.line),
+      });
+    }
+  }
+
+  return { duplicate_keys, duplicate_dois };
 }
 
 async function readResponseTextBounded(res, maxBytes) {
@@ -927,6 +1112,35 @@ async function verifyBibEntries(entries, options = {}) {
     results.push(res);
   }
 
+  const duplicates = detectDuplicates(entries);
+  const dupKeyLines = new Map();
+  for (const dk of duplicates.duplicate_keys) {
+    dupKeyLines.set(dk.key.toLowerCase(), dk.lines);
+  }
+  const dupDoiMap = new Map();
+  for (const dd of duplicates.duplicate_dois) {
+    dupDoiMap.set(dd.doi.toLowerCase(), dd);
+  }
+
+  for (const r of results) {
+    const extraNotes = [];
+    const keyLines = dupKeyLines.get(String(r.key || "").toLowerCase());
+    if (keyLines) {
+      const others = keyLines.filter((l) => l !== r.line);
+      extraNotes.push(`Duplicate entry key "${r.key}" (also at line ${others.join(", ")}).`);
+    }
+    if (r.doi) {
+      const dd = dupDoiMap.get(r.doi.toLowerCase());
+      if (dd) {
+        const otherKeys = dd.keys.filter((k, idx) => dd.lines[idx] !== r.line);
+        extraNotes.push(`Duplicate DOI "${dd.doi}" also appears in key(s): ${otherKeys.join(", ")}.`);
+      }
+    }
+    if (extraNotes.length > 0) {
+      r.notes = Array.isArray(r.notes) ? [...r.notes, ...extraNotes] : extraNotes;
+    }
+  }
+
   const summary = {
     total_entries: results.length,
     verified: 0,
@@ -939,6 +1153,8 @@ async function verifyBibEntries(entries, options = {}) {
     skipped_placeholder: 0,
     rate_limited: 0,
     network_error: 0,
+    duplicate_keys: duplicates.duplicate_keys.length,
+    duplicate_dois: duplicates.duplicate_dois.length,
   };
 
   for (const r of results) {
@@ -957,7 +1173,9 @@ async function verifyBibEntries(entries, options = {}) {
     summary.unverified_no_doi > 0 ||
     summary.suggested_match > 0 ||
     summary.skipped_placeholder > 0 ||
-    summary.verified_other_ra > 0
+    summary.verified_other_ra > 0 ||
+    summary.duplicate_keys > 0 ||
+    summary.duplicate_dois > 0
   ) {
     status = "PASS-WITH-UNVERIFIED";
   }
@@ -967,6 +1185,7 @@ async function verifyBibEntries(entries, options = {}) {
     version: VERSION,
     status,
     summary,
+    duplicates,
     entries: results,
   };
 }
@@ -974,18 +1193,21 @@ async function verifyBibEntries(entries, options = {}) {
 async function verifyBibFile(targetPath, options = {}) {
   const abs = path.resolve(targetPath);
   if (!fs.existsSync(abs)) {
-    throw new Error(`BibTeX file not found: ${targetPath}`);
+    throw new Error(`Reference file not found: ${targetPath}`);
   }
   const st = fs.statSync(abs);
   if (!st.isFile()) {
-    throw new Error(`Expected a .bib file path (got directory): ${targetPath}`);
+    throw new Error(`Expected a .bib or .ris file path (got directory): ${targetPath}`);
   }
   const ext = path.extname(abs).toLowerCase();
-  if (ext !== ".bib") {
-    throw new Error(`Unsupported file extension "${ext || "(none)"}": verify-bib expects a .bib file.`);
+  if (ext !== ".bib" && ext !== ".ris") {
+    throw new Error(`Unsupported file extension "${ext || "(none)"}": verify-bib expects a .bib or .ris file.`);
   }
   const content = fs.readFileSync(abs, "utf8");
-  const entries = parseBibEntries(content, path.basename(abs));
+  const entries =
+    ext === ".ris"
+      ? parseRisEntries(content, path.basename(abs))
+      : parseBibEntries(content, path.basename(abs));
   return verifyBibEntries(entries, options);
 }
 
@@ -1066,9 +1288,9 @@ function parseVerifyArgs(rest) {
 
 function printUsage() {
   console.log(
-    "Usage: node verify-bib.cjs <file.bib> [--strict] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]\n" +
-      "\nOpt-in online BibTeX verification (Crossref -> DataCite -> doi.org/doiRA; OpenAlex/Crossref title fallback for missing DOIs).\n" +
-      "Privacy: sends only .bib entry metadata (DOIs, reference titles, and author names — never manuscript prose) via HTTPS GET to allowlisted registries.\n" +
+    "Usage: node verify-bib.cjs <file.bib|file.ris> [--strict] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]\n" +
+      "\nOpt-in online BibTeX (.bib) & RIS (.ris) verification (Crossref -> DataCite -> doi.org/doiRA; OpenAlex/Crossref title fallback for missing DOIs; offline duplicate key/DOI detection).\n" +
+      "Privacy: sends only .bib/.ris entry metadata (DOIs, reference titles, and author names — never manuscript prose) via HTTPS GET to allowlisted registries.\n" +
       "API key: prefer the OPENALEX_API_KEY environment variable over --openalex-api-key (CLI flags may appear in process lists and shell history).\n" +
       "Never runs during offline manuscript-guard.cjs check."
   );
@@ -1100,11 +1322,13 @@ module.exports = {
   authorsMatch,
   computeTitleSimilarity,
   deriveArxivDoi,
+  detectDuplicates,
   extractAllAuthorSurnames,
   extractFirstAuthorSurname,
   isHighConfidenceCandidate,
   normalizeDoi,
   parseBibEntries,
+  parseRisEntries,
   parseVerifyArgs,
   safeFetchJson,
   stripLatex,

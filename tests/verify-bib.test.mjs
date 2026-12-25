@@ -587,3 +587,116 @@ test("Fase 16: parseBibEntries preserves entries after braced inch quote and der
   assert.equal(entries[1].key, "html2025");
   assert.equal(verifyBib.deriveArxivDoi(entries[1]), "10.48550/arXiv.2501.01234");
 });
+
+test("Fase 22: native .ris parser handles UTF-8 BOM, Mendeley/EndNote tags, continuation lines, arXiv URLs, and 3-stage verification", async () => {
+  const ris =
+    "\uFEFF" +
+    [
+      "TY  - JOUR",
+      "ID  - rahmawati2024",
+      "AU  - Rahmawati, D.",
+      "AU  - Santoso, B.",
+      "TI  - Low-Latency Anomaly Detection",
+      "for Streaming Transactions",
+      "T2  - Journal of Systems Engineering",
+      "PY  - 2024/05/12/",
+      "DO  - 10.1109/jse.2024.100",
+      "ER  -",
+      "",
+      "TY  - CONF",
+      "A1  - Vaswani, A.",
+      "T1  - Attention Mechanisms Revisited",
+      "Y1  - 2024///",
+      "UR  - https://arxiv.org/abs/2401.00001v2",
+      "ER  -",
+      "",
+      "TY  - BOOK",
+      "ED  - Nugroho, A.",
+      "TI  - Metodologi Penelitian",
+      "DA  - 2020/01/01",
+    ].join("\n");
+
+  const entries = verifyBib.parseRisEntries(ris, "mendeley.ris");
+  assert.equal(entries.length, 3, "Should parse all 3 RIS records including EOF without trailing ER");
+  assert.equal(entries[0].key, "rahmawati2024");
+  assert.equal(entries[0].type, "article");
+  assert.equal(entries[0].title, "Low-Latency Anomaly Detection for Streaming Transactions");
+  assert.equal(entries[0].author, "Rahmawati, D. and Santoso, B.");
+  assert.equal(entries[0].year, 2024);
+  assert.equal(entries[1].type, "inproceedings");
+  assert.equal(entries[1].key, "ris_2_vaswani2024");
+  assert.equal(verifyBib.deriveArxivDoi(entries[1]), "10.48550/arXiv.2401.00001");
+  assert.equal(entries[2].type, "book");
+  assert.equal(entries[2].author, "Nugroho, A.");
+
+  const mockFetch = async (url) => {
+    if (url.includes("api.crossref.org/works/10.1109%2Fjse.2024.100")) {
+      return mockResponse(200, {
+        message: {
+          DOI: "10.1109/jse.2024.100",
+          title: ["Low-Latency Anomaly Detection for Streaming Transactions"],
+          issued: { "date-parts": [[2024]] },
+          author: [{ family: "Rahmawati" }, { family: "Santoso" }],
+        },
+      });
+    }
+    if (url.includes("api.datacite.org/dois/10.48550%2FarXiv.2401.00001")) {
+      return mockResponse(200, {
+        data: {
+          attributes: {
+            doi: "10.48550/arXiv.2401.00001",
+            titles: [{ title: "Attention Mechanisms Revisited" }],
+            publicationYear: 2024,
+            creators: [{ familyName: "Vaswani" }],
+          },
+        },
+      });
+    }
+    return mockResponse(404, {});
+  };
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sinura-ris-test-"));
+  try {
+    const risFp = path.join(dir, "export.ris");
+    fs.writeFileSync(risFp, ris, "utf8");
+    const report = await verifyBib.verifyBibFile(risFp, { fetchImpl: mockFetch, delayMs: 0 });
+    const byKey = Object.fromEntries(report.entries.map((e) => [e.key, e]));
+    assert.equal(report.status, "PASS-WITH-UNVERIFIED");
+    assert.equal(byKey.rahmawati2024.status, "VERIFIED");
+    assert.equal(byKey.ris_2_vaswani2024.status, "VERIFIED");
+    assert.equal(byKey.ris_2_vaswani2024.registry, "datacite");
+    assert.equal(byKey.ris_3_nugroho2020.status, "UNVERIFIED_NO_DOI");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Fase 22: detectDuplicates flags duplicate keys (case-insensitive) and duplicate normalized DOIs while ignoring NEEDED placeholders", async () => {
+  const bib = [
+    "@article{smith2024, author={Smith, J.}, title={Paper One}, year={2024}, doi={https://doi.org/10.1109/DUP.2024.01}}",
+    "@article{Smith2024, author={Smith, J.}, title={Paper One}, year={2024}, doi={10.1109/dup.2024.01}}",
+    "@article{smith2024_copy, author={Smith, J.}, title={Paper One}, year={2024}, doi={10.1109/DUP.2024.01}}",
+    "@misc{NEEDED_01, title={Placeholder A}}",
+    "@misc{NEEDED_01, title={Placeholder B}}",
+  ].join("\n");
+
+  const entries = verifyBib.parseBibEntries(bib, "dups.bib");
+  const mockFetch = async () =>
+    mockResponse(200, {
+      message: {
+        DOI: "10.1109/DUP.2024.01",
+        title: ["Paper One"],
+        issued: { "date-parts": [[2024]] },
+        author: [{ family: "Smith" }],
+      },
+    });
+
+  const report = await verifyBib.verifyBibEntries(entries, { fetchImpl: mockFetch, delayMs: 0 });
+  assert.equal(report.status, "PASS-WITH-UNVERIFIED");
+  assert.equal(report.summary.duplicate_keys, 1);
+  assert.equal(report.summary.duplicate_dois, 1);
+  assert.deepEqual(report.duplicates.duplicate_keys[0].lines, [1, 2]);
+  assert.deepEqual(report.duplicates.duplicate_dois[0].keys, ["smith2024", "Smith2024", "smith2024_copy"]);
+  assert.ok(report.entries[0].notes.some((n) => n.includes("Duplicate entry key")));
+  assert.ok(report.entries[2].notes.some((n) => n.includes("Duplicate DOI")));
+});

@@ -1610,3 +1610,26 @@ test("Fase 21: .docx ZIP security guards reject encrypted OLE2 Word files, missi
     /exceeds safety limit/i
   );
 });
+
+test("Fase 22: offline guard flags duplicate BibTeX entry keys (case-insensitive) as ACA-33 warnings", () => {
+  withTempDir((dir) => {
+    fs.writeFileSync(
+      path.join(dir, "refs.bib"),
+      [
+        "@article{alpha2024, author={A}, title={One}, year={2024}}",
+        "@article{Alpha2024, author={A}, title={Duplicate}, year={2024}}",
+      ].join("\n"),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(dir, "paper.tex"),
+      "\\documentclass{article}\n\\begin{document}\nSee \\cite{alpha2024}.\n\\bibliography{refs}\n\\end{document}\n",
+      "utf8"
+    );
+    const res = runGuard(["check", dir]);
+    const dups = res.json.mechanical_findings.filter((f) => f.rule === "ACA-33" && /Duplicate BibTeX entry key/i.test(f.message));
+    assert.equal(dups.length, 1);
+    assert.equal(dups[0].severity, "warning");
+    assert.equal(dups[0].line, 2);
+  });
+});
