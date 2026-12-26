@@ -226,12 +226,13 @@ test("CLI check supports --json and --pretty human-readable output while preserv
   assert.match(rIgnored.stdout, /ACA-23, ACA-24, ACA-26/);
 });
 
-test("CLI --doctor recursively detects chapters/*.tex, .qmd, and .docx while ignoring lockfiles and installed skills", () => {
+test("CLI --doctor recursively detects chapters/*.tex, .qmd, .ris, and .docx while ignoring lockfiles and installed skills", () => {
   withTempDir((dir) => {
     fs.mkdirSync(path.join(dir, "chapters"), { recursive: true });
     fs.mkdirSync(path.join(dir, ".github", "skills", "sinura"), { recursive: true });
     fs.writeFileSync(path.join(dir, "chapters", "bab1.tex"), "\\section{Pendahuluan}\n", "utf8");
     fs.writeFileSync(path.join(dir, "report.qmd"), "# Report\n", "utf8");
+    fs.writeFileSync(path.join(dir, "mendeley.ris"), "TY  - JOUR\nTI  - Sample\nER  -\n", "utf8");
     fs.writeFileSync(path.join(dir, "skripsi.docx"), "fake", "utf8");
     fs.writeFileSync(path.join(dir, "~$skripsi.docx"), "lockfile", "utf8");
     fs.writeFileSync(path.join(dir, ".github", "skills", "sinura", "SKILL.md"), "# skill\n", "utf8");
@@ -239,17 +240,19 @@ test("CLI --doctor recursively detects chapters/*.tex, .qmd, and .docx while ign
     const doc = runCli(["--doctor", "--dir", dir]);
     assert.equal(doc.status, 0);
     assert.match(doc.stdout, /LaTeX \(1 \.tex\)/);
+    assert.match(doc.stdout, /RIS \(1 \.ris; verify-bib supported\)/);
     assert.match(doc.stdout, /Quarto \(1 \.qmd\)/);
-    assert.match(doc.stdout, /Word \(1 \.docx; convert via Pandoc before check\)/);
+    assert.match(doc.stdout, /Word \(1 \.docx; native check supported\)/);
     assert.doesNotMatch(doc.stdout, /Markdown \(1 \.md\)/);
   });
 });
 
-test("CLI verify-bib --help and offline placeholder/no-DOI .bib run cleanly in JSON and --pretty modes", () => {
+test("CLI verify-bib --help and offline placeholder/no-DOI .bib/.ris run cleanly in JSON and --pretty modes (including Duplicates display)", () => {
   const help = runCli(["verify-bib", "--help"]);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /verify-bib\.cjs/);
   assert.match(help.stdout, /--lookup-missing-doi/);
+  assert.match(help.stdout, /file\.ris/);
 
   withTempDir((dir) => {
     const bibFp = path.join(dir, "offline.bib");
@@ -271,6 +274,37 @@ test("CLI verify-bib --help and offline placeholder/no-DOI .bib run cleanly in J
     assert.match(rPretty.stdout, /BibTeX Verification/);
     assert.match(rPretty.stdout, /SKIPPED_PLACEHOLDER/);
     assert.doesNotMatch(rPretty.stdout, /^\s*\{/);
+
+    // Offline .ris with duplicate key -> JSON & --pretty report Duplicates cleanly
+    const risFp = path.join(dir, "mendeley.ris");
+    fs.writeFileSync(
+      risFp,
+      [
+        "TY  - BOOK",
+        "ID  - dup2024",
+        "AU  - Rahmawati, D.",
+        "TI  - Buku Satu",
+        "PY  - 2024",
+        "ER  -",
+        "TY  - BOOK",
+        "ID  - Dup2024",
+        "AU  - Rahmawati, D.",
+        "TI  - Buku Satu Duplikat",
+        "PY  - 2024",
+        "ER  -",
+      ].join("\n"),
+      "utf8"
+    );
+    const rRisJson = runCli(["verify-bib", risFp, "--json"]);
+    assert.equal(rRisJson.status, 0);
+    const risParsed = JSON.parse(rRisJson.stdout);
+    assert.equal(risParsed.summary.duplicate_keys, 1);
+    assert.equal(risParsed.duplicates.duplicate_keys[0].key, "dup2024");
+
+    const rRisPretty = runCli(["verify-bib", risFp, "--pretty"]);
+    assert.equal(rRisPretty.status, 0);
+    assert.match(rRisPretty.stdout, /Duplicates/);
+    assert.match(rRisPretty.stdout, /Duplicate key dup2024/);
   });
 });
 

@@ -30,6 +30,7 @@ function detectAcademicWorkspace(dir, { maxDepth = 5, maxEntries = 2000 } = {}) 
   const found = [];
   let texCount = 0;
   let bibCount = 0;
+  let risCount = 0;
   let mdCount = 0;
   let qmdCount = 0;
   let docxCount = 0;
@@ -57,6 +58,7 @@ function detectAcademicWorkspace(dir, { maxDepth = 5, maxEntries = 2000 } = {}) 
         const ext = path.extname(entry.name).toLowerCase();
         if (ext === ".tex") texCount += 1;
         else if (ext === ".bib") bibCount += 1;
+        else if (ext === ".ris") risCount += 1;
         else if (ext === ".md") mdCount += 1;
         else if (ext === ".qmd") qmdCount += 1;
         else if (ext === ".docx") docxCount += 1;
@@ -68,9 +70,10 @@ function detectAcademicWorkspace(dir, { maxDepth = 5, maxEntries = 2000 } = {}) 
 
   if (texCount > 0) found.push(`LaTeX (${texCount} .tex)`);
   if (bibCount > 0) found.push(`BibTeX (${bibCount} .bib)`);
+  if (risCount > 0) found.push(`RIS (${risCount} .ris; verify-bib supported)`);
   if (mdCount > 0) found.push(`Markdown (${mdCount} .md)`);
   if (qmdCount > 0) found.push(`Quarto (${qmdCount} .qmd)`);
-  if (docxCount > 0) found.push(`Word (${docxCount} .docx; convert via Pandoc before check)`);
+  if (docxCount > 0) found.push(`Word (${docxCount} .docx; native check supported)`);
   if (fs.existsSync(path.join(dir, "chapters"))) {
     found.push("chapters/");
   }

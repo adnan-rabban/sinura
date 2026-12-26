@@ -42,14 +42,14 @@ function printHelp(themeMode) {
       `${palette.accent("--help, -h")}           Show this help`,
       "",
       palette.boldFg("Manuscript Guard Subcommands"),
-      `${palette.accent("check <path> [--strict]")}  Scan .md/.tex/.txt/.qmd (TTY: readable summary; pipe: JSON)`,
+      `${palette.accent("check <path> [--strict]")}  Scan .md/.tex/.txt/.qmd/.docx (TTY: readable summary; pipe: JSON)`,
       `                         Options: --final --fail-on-placeholders --json --pretty`,
       `                                  --abstract-min <N> --abstract-max <N> --lang id|en`,
       `                                  --venue thesis|journal --check-unused-bib --ref-year <YYYY>`,
       `                                  --prose-lint --ignore-rule <ACA-XX,...>`,
       `${palette.accent("ledger <path>")}            Extract headings, equation labels & open placeholders`,
       `${palette.accent("self-test")}                Run built-in manuscript-guard unit tests`,
-      `${palette.accent("verify-bib <file.bib>")}    Opt-in online .bib DOI/metadata check (Crossref/DataCite/OpenAlex)`,
+      `${palette.accent("verify-bib <bib|ris>")}     Opt-in online .bib/.ris DOI/metadata check (Crossref/DataCite/OpenAlex)`,
       `                         Options: --strict --lookup-missing-doi --mailto <email> --timeout <ms>`,
       `                                  --json --pretty (prefer OPENALEX_API_KEY env over --openalex-api-key)`,
     ],
@@ -460,6 +460,25 @@ function renderPrettyVerifyBibReport(result, palette) {
     `${sym.warn}  Issues         ${palette.fg(String((s.doi_not_found ?? 0) + (s.metadata_mismatch ?? 0) + (s.invalid_doi_format ?? 0)))}${s.network_error || s.rate_limited ? palette.muted(` (${(s.network_error ?? 0) + (s.rate_limited ?? 0)} network/rate)`) : ""}`,
     `${sym.done}  Unverified     ${palette.fg(String((s.unverified_no_doi ?? 0) + (s.suggested_match ?? 0) + (s.skipped_placeholder ?? 0)))}`,
   ];
+
+  const dupKeys = result.duplicates && Array.isArray(result.duplicates.duplicate_keys) ? result.duplicates.duplicate_keys : [];
+  const dupDois = result.duplicates && Array.isArray(result.duplicates.duplicate_dois) ? result.duplicates.duplicate_dois : [];
+  if (dupKeys.length > 0 || dupDois.length > 0) {
+    lines.push(
+      `${sym.warn}  Duplicates     ${palette.fg(`${dupKeys.length} key(s), ${dupDois.length} DOI(s)`)}`
+    );
+  }
+
+  if (dupKeys.length > 0 || dupDois.length > 0) {
+    lines.push("");
+    lines.push(palette.boldFg("Duplicates"));
+    for (const dk of dupKeys.slice(0, 10)) {
+      lines.push(`${sym.warn}  Duplicate key ${palette.fg(dk.key)} ${palette.muted(`(lines ${dk.lines.join(", ")})`)}`);
+    }
+    for (const dd of dupDois.slice(0, 10)) {
+      lines.push(`${sym.warn}  Duplicate DOI ${palette.fg(dd.doi)} ${palette.muted(`(keys: ${dd.keys.join(", ")})`)}`);
+    }
+  }
 
   if (Array.isArray(result.entries) && result.entries.length > 0) {
     lines.push("");
