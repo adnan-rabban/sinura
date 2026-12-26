@@ -2,6 +2,13 @@
 
 All notable changes to `sinura` are documented in this file.
 
+## [1.4.0] - 2026-12-26
+
+### Added
+- **Zero-dependency native Word (`.docx`) scanning (`manuscript-guard.cjs`):** Added built-in ZIP + OOXML extraction via Node.js `node:zlib` so `npx sinura check skripsi.docx` and `npx sinura ledger skripsi.docx` run offline without Pandoc. Maps custom `word/styles.xml` headings/blockquotes and `<w:tbl>` tables into the full `ACA-23`–`ACA-36` pipeline, strips *Track Changes* deletions (`<w:del>`) and Zotero/Mendeley field codes (`<w:instrText>`), skips `~$*.docx` lockfiles, and enforces anti-ZIP-bomb limits (25 MB raw file cap, 30 MB XML `maxOutputLength` cap, 5,000 entry cap, zero external XML entity parsing).
+- **Zero-dependency native RIS (`.ris`) verification & duplicate key/DOI detection (`verify-bib.cjs`, `manuscript-guard.cjs`, `cli/index.mjs`):** Added `parseRisEntries` for Mendeley/EndNote `.ris` exports (handling UTF-8 BOM, continuation lines, `TY`/`ID`/`TI`/`T1`/`AU`/`A1`/`ED`/`PY`/`Y1`/`DA`/`DO`/`M3`/`UR`, and automatic arXiv DataCite DOI derivation), added deterministic offline `duplicate_keys` (case-insensitive) and `duplicate_dois` reporting in `verify-bib` JSON and `--pretty` output, and added offline duplicate `.bib` key `ACA-33` warnings in `manuscript-guard.cjs`.
+- **Updated diagnostics & documentation (`cli/doctor.mjs`, `cli/index.mjs`, `README.md`, `SECURITY.md`, `skills/sinura/`):** Added `.ris` detection and native `.docx` status to `--doctor`, updated `--help` and skill docs for `.docx` and `.ris`, and documented `.docx` ZIP security bounds in `SECURITY.md`.
+
 ## [1.3.3] - 2026-12-25
 
 ### Security & Hardening

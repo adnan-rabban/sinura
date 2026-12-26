@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * sinura verify-bib.cjs (v1.3.3)
+ * sinura verify-bib.cjs (v1.4.0)
  * Opt-in, zero-dependency BibTeX (.bib) and RIS (.ris) registry verifier via Crossref, DataCite, DOI RA, and OpenAlex.
  * Strictly separate from offline manuscript-guard.cjs: makes HTTPS requests ONLY when invoked explicitly.
  * Usage: node verify-bib.cjs <file.bib|file.ris> [--strict] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]
@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const VERSION = "1.3.3";
+const VERSION = "1.4.0";
 const ALLOWED_HOSTS = new Set([
   "api.crossref.org",
   "api.datacite.org",
