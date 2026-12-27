@@ -2,6 +2,14 @@
 
 All notable changes to `sinura` are documented in this file.
 
+## [1.4.1] - 2026-12-27
+
+### Security & Hardening
+- **Safe agent pointer cleanup on `--uninstall` (`cli/index.mjs`, `tests/cli.test.mjs`):** Wrapped managed pointer blocks in `<!-- sinura:pointer:start -->` / `<!-- sinura:pointer:end -->` markers and added `removePointerIfPresent` with `assertNoSymlinkEscape` / `assertNotSymlink` guards and pre-`v1.4.1` legacy block cleanup. `--uninstall` now removes the managed pointer block cleanly only when no `sinura*` skills remain installed for that pointer target (protecting partial uninstalls and shared `AGENTS.md` targets) while preserving all unrelated user content.
+- **API-key error redaction, `.bib`/`.ris` file cap & UTF-16 BOM decoding (`skills/sinura/scripts/verify-bib.cjs`):** Added `redactSensitiveParams()` to scrub `api_key`/`apikey`/`key`/`token` query parameters to `[REDACTED]` in `safeFetchJson` error paths, enforced a `20 MB` `MAX_REF_FILE_BYTES` safety cap in `verifyBibFile`, and added `decodeReferenceBuffer()` to decode UTF-16 LE/BE BOM `.ris` exports cleanly (e.g., EndNote on Windows).
+- **Offline security & verdict canary suites (`tests/verify-bib.test.mjs`, `tests/guard.test.mjs`):** Added offline known-answer canaries locking actual similarity thresholds (`0.55` DOI check, `0.85` Zenodo Concept year-drift, `0.65`/`0.90` lookup confidence), malformed JSON handling, OpenAlex HTTP 429 → Crossref fallback, API-key redaction + host isolation, 10,000-record pathological `.ris` parsing, `.docx` Zip-Slip & XXE resistance, and `check`/`ledger` metadata-only output hygiene (zero raw secret or `process.env` echo).
+- **Governance, adversarial evals & security docs (`.github/CODEOWNERS`, `.github/PULL_REQUEST_TEMPLATE.md`, `tests/eval-prompts.md`, `README.md`, `SECURITY.md`, `CONTRIBUTING.md`):** Added `.github/CODEOWNERS` and PR semantic prompt-review checklist, expanded golden evals from 12 to 14 with **Eval 13** (deadline-pressure anti-fabrication lock) and **Eval 14** (hidden-text/white-font prompt injection rejection), added official package/skill names and `SHA256SUMS.txt` verification clarity in `README.md`, and documented output hygiene, `.bib`/`.ris` size caps, and intentional opt-in `environment: npm-release` status in `SECURITY.md`.
+
 ## [1.4.0] - 2026-12-26
 
 ### Added
