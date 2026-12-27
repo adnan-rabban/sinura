@@ -700,3 +700,159 @@ test("Fase 22: detectDuplicates flags duplicate keys (case-insensitive) and dupl
   assert.ok(report.entries[0].notes.some((n) => n.includes("Duplicate entry key")));
   assert.ok(report.entries[2].notes.some((n) => n.includes("Duplicate DOI")));
 });
+
+test("Fase 26 (R3): verdict boundary canaries, malformed JSON, OpenAlex 429->Crossref fallback, and API-key redaction on fetch errors", async () => {
+  // 1. Exact threshold boundaries: compareEntryWithRemote (0.55), Zenodo concept drift (0.85), lookup candidate (0.65 / 0.90)
+  const localTen = "alpha beta gamma delta epsilon zeta eta theta iota kappa";
+  const remoteSix = "alpha beta gamma delta epsilon zeta other1 other2 other3 other4"; // sim = 0.51 < 0.55
+  const remoteSeven = "alpha beta gamma delta epsilon zeta eta other1 other2 other3"; // sim = 0.595 >= 0.55
+  assert.ok(verifyBib.computeTitleSimilarity(localTen, remoteSix) < 0.55);
+  assert.ok(verifyBib.computeTitleSimilarity(localTen, remoteSeven) >= 0.55);
+
+  const localFifteen = "w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15";
+  const remoteThirteen = "w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 x1 x2"; // sim ~0.765 < 0.85
+  const remoteFourteen = "w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 x1"; // sim = 0.875 >= 0.85
+  assert.ok(verifyBib.computeTitleSimilarity(localFifteen, remoteThirteen) < 0.85);
+  assert.ok(verifyBib.computeTitleSimilarity(localFifteen, remoteFourteen) >= 0.85);
+
+  assert.equal(verifyBib.isHighConfidenceCandidate({ year: 2024, author: "Smith, J." }, { years: [2024], authors: ["Smith"] }, 0.64), false);
+  assert.equal(verifyBib.isHighConfidenceCandidate({ year: 2024, author: "Smith, J." }, { years: [2024], authors: ["Smith"] }, 0.66), true);
+  assert.equal(verifyBib.isHighConfidenceCandidate({ year: null, author: "Smith, J." }, { years: [2024], authors: ["Smith"] }, 0.89), false);
+  assert.equal(verifyBib.isHighConfidenceCandidate({ year: null, author: "Smith, J." }, { years: [2024], authors: ["Smith"] }, 0.91), true);
+
+  const boundaryBib = [
+    `@article{below55, author={Smith, J.}, title={${localTen}}, year={2024}, doi={10.1000/b55}}`,
+    `@article{above55, author={Smith, J.}, title={${localTen}}, year={2024}, doi={10.1000/a55}}`,
+    `@software{zen_low, author={Dev, A.}, title={${localFifteen}}, year={2021}, doi={10.5281/zenodo.1001}}`,
+    `@software{zen_hi, author={Dev, A.}, title={${localFifteen}}, year={2021}, doi={10.5281/zenodo.1002}}`,
+    "@article{badjson, author={Smith, J.}, title={Bad JSON}, year={2024}, doi={10.1000/badjson}}",
+  ].join("\n");
+
+  const boundaryFetch = async (url) => {
+    if (url.includes("10.1000%2Fb55")) {
+      return mockResponse(200, { message: { DOI: "10.1000/b55", title: [remoteSix], issued: { "date-parts": [[2024]] }, author: [{ family: "Smith" }] } });
+    }
+    if (url.includes("10.1000%2Fa55")) {
+      return mockResponse(200, { message: { DOI: "10.1000/a55", title: [remoteSeven], issued: { "date-parts": [[2024]] }, author: [{ family: "Smith" }] } });
+    }
+    if (url.includes("api.datacite.org/dois/10.5281%2Fzenodo.1001")) {
+      return mockResponse(200, {
+        data: { attributes: { doi: "10.5281/zenodo.1001", titles: [{ title: remoteThirteen }], publicationYear: 2026, types: { resourceTypeGeneral: "Software" }, relatedIdentifiers: [{ relationType: "HasVersion" }], creators: [{ familyName: "Dev" }] } },
+      });
+    }
+    if (url.includes("api.datacite.org/dois/10.5281%2Fzenodo.1002")) {
+      return mockResponse(200, {
+        data: { attributes: { doi: "10.5281/zenodo.1002", titles: [{ title: remoteFourteen }], publicationYear: 2026, types: { resourceTypeGeneral: "Software" }, relatedIdentifiers: [{ relationType: "HasVersion" }], creators: [{ familyName: "Dev" }] } },
+      });
+    }
+    if (url.includes("10.1000%2Fbadjson")) {
+      return mockResponse(200, "{not-valid-json");
+    }
+    return mockResponse(404, {});
+  };
+
+  const bRep = await verifyBib.verifyBibEntries(verifyBib.parseBibEntries(boundaryBib, "b.bib"), { fetchImpl: boundaryFetch, delayMs: 0 });
+  const byKey = Object.fromEntries(bRep.entries.map((e) => [e.key, e]));
+  assert.equal(byKey.below55.status, "METADATA_MISMATCH");
+  assert.equal(byKey.above55.status, "VERIFIED");
+  assert.equal(typeof byKey.above55.title_similarity, "number");
+  assert.equal(byKey.zen_low.status, "METADATA_MISMATCH");
+  assert.equal(byKey.zen_hi.status, "VERIFIED");
+  assert.equal(byKey.badjson.status, "NETWORK_ERROR");
+  assert.match(byKey.badjson.message, /Invalid JSON response/);
+
+  // 2. API key redaction when fetch throws an error containing the full URL + host isolation
+  const secretKey = "CANARY_OA_SECRET_778899";
+  const singleNoDoi = verifyBib.parseBibEntries(
+    "@article{oa_err, author={Hidayat, R.}, title={Adaptive Queue Scheduling Study}, year={2024}}\n",
+    "oa.bib"
+  );
+  const errReport = await verifyBib.verifyBibEntries(singleNoDoi, {
+    fetchImpl: async (url) => {
+      throw new Error(`connect ECONNREFUSED ${url}`);
+    },
+    lookupMissingDoi: true,
+    openalexApiKey: secretKey,
+    delayMs: 0,
+  });
+  const errJson = JSON.stringify(errReport);
+  assert.equal(errReport.entries[0].status, "NETWORK_ERROR");
+  assert.ok(!errJson.includes(secretKey), "API key must NEVER leak into error messages or report JSON");
+  assert.ok(errJson.includes("[REDACTED]"), "Redacted placeholder should replace api_key in fetch error");
+
+  // 3. Chained fallback: OpenAlex HTTP 429 -> Crossref bibliographic search (and API key never sent to Crossref)
+  const seenUrls = [];
+  const chainReport = await verifyBib.verifyBibEntries(singleNoDoi, {
+    fetchImpl: async (url) => {
+      seenUrls.push(url);
+      if (url.startsWith("https://api.openalex.org/")) return mockResponse(429, {});
+      return mockResponse(200, {
+        message: {
+          items: [
+            {
+              DOI: "10.1234/fallback.2024.1",
+              title: ["Adaptive Queue Scheduling Study"],
+              issued: { "date-parts": [[2024]] },
+              author: [{ family: "Hidayat" }],
+            },
+          ],
+        },
+      });
+    },
+    lookupMissingDoi: true,
+    openalexApiKey: secretKey,
+    delayMs: 0,
+  });
+  assert.equal(seenUrls.length, 2);
+  assert.ok(seenUrls[0].startsWith("https://api.openalex.org/"));
+  assert.ok(seenUrls[1].startsWith("https://api.crossref.org/") && !seenUrls[1].includes(secretKey));
+  assert.equal(chainReport.entries[0].status, "SUGGESTED_MATCH");
+  assert.equal(chainReport.entries[0].registry, "crossref");
+  assert.equal(chainReport.entries[0].suggested_doi, "10.1234/fallback.2024.1");
+});
+
+test("Fase 26 (R6): pathological 10k-record .ris, UTF-16 LE BOM decoding, and maxFileBytes safety limit", async () => {
+  // 1. 10,000 RIS records with mixed CRLF/LF, missing tags, long title, and intentional duplicate key/DOI
+  const chunks = [];
+  for (let i = 0; i < 10000; i++) {
+    const eol = i % 2 === 0 ? "\r\n" : "\n";
+    chunks.push(
+      `TY  - JOUR${eol}ID  - rec_${i}${eol}AU  - Author${i}, A.${eol}TI  - Study Number ${i}${eol}PY  - 2024${eol}ER  -${eol}`
+    );
+  }
+  chunks.push(`TY  - JOUR\nID  - rec_0\nTI  - ${"Long ".repeat(500)}Title\nDO  - 10.1000/dup.1\nER  -\n`);
+  chunks.push("TY  - JOUR\nID  - rec_dup_doi\nDO  - https://doi.org/10.1000/DUP.1\nER  -\n");
+  chunks.push("TY  - JOUR\nER  -\n"); // empty record without payload -> ignored safely
+
+  const t0 = Date.now();
+  const parsed = verifyBib.parseRisEntries(chunks.join(""), "big.ris");
+  const dups = verifyBib.detectDuplicates(parsed);
+  const elapsedMs = Date.now() - t0;
+
+  assert.equal(parsed.length, 10002);
+  assert.equal(dups.duplicate_keys.length, 1);
+  assert.equal(dups.duplicate_keys[0].key, "rec_0");
+  assert.equal(dups.duplicate_dois.length, 1);
+  assert.ok(elapsedMs < 5000, `10k RIS parse + duplicate scan should complete fast (took ${elapsedMs} ms)`);
+
+  // 2. UTF-16 LE BOM .ris file (EndNote Windows export) and maxFileBytes cap
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sinura-ris-hardening-"));
+  try {
+    const utf16Fp = path.join(dir, "endnote-utf16.ris");
+    const risText = "TY  - BOOK\r\nID  - endnote2024\r\nAU  - Putra, A.\r\nTI  - Sistem Informasi\r\nPY  - 2024\r\nER  -\r\n";
+    const utf16Buf = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(risText, "utf16le")]);
+    fs.writeFileSync(utf16Fp, utf16Buf);
+
+    const rUtf16 = await verifyBib.verifyBibFile(utf16Fp, { delayMs: 0 });
+    assert.equal(rUtf16.entries.length, 1);
+    assert.equal(rUtf16.entries[0].key, "endnote2024");
+    assert.equal(rUtf16.entries[0].status, "UNVERIFIED_NO_DOI");
+
+    await assert.rejects(
+      () => verifyBib.verifyBibFile(utf16Fp, { maxFileBytes: 16 }),
+      /exceeds safety size limit/i
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

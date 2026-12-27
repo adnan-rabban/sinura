@@ -20,6 +20,7 @@ const ALLOWED_HOSTS = new Set([
 ]);
 const DEFAULT_TIMEOUT_MS = 10000;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
+const MAX_REF_FILE_BYTES = 20 * 1024 * 1024;
 const DEFAULT_DELAY_MS = 150;
 const STRICT_DOI_RE = /^10\.\d{4,9}\/[^\s"<>]+$/i;
 const ARXIV_NEW_ID_RE = /^(\d{4}\.\d{4,5})(?:v\d+)?$/i;
@@ -637,6 +638,23 @@ async function readResponseTextBounded(res, maxBytes) {
   return txt;
 }
 
+function redactSensitiveParams(text) {
+  return String(text || "").replace(/([?&](?:api_key|apikey|key|token)=)[^&\s"'<>)}\]]+/gi, "$1[REDACTED]");
+}
+
+function decodeReferenceBuffer(buf) {
+  if (!Buffer.isBuffer(buf)) return String(buf || "");
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return buf.subarray(2).toString("utf16le");
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    const body = Buffer.from(buf.subarray(2));
+    body.swap16();
+    return body.toString("utf16le");
+  }
+  return buf.toString("utf8").replace(/^\uFEFF/, "");
+}
+
 async function safeFetchJson(
   urlStr,
   { fetchImpl = globalThis.fetch, headers = {}, timeoutMs = DEFAULT_TIMEOUT_MS, maxBytes = DEFAULT_MAX_BYTES } = {}
@@ -665,7 +683,12 @@ async function safeFetchJson(
   try {
     res = await fetchImpl(parsedUrl.toString(), init);
   } catch (err) {
-    return { ok: false, status: 0, error: err && err.message ? err.message : String(err), data: null };
+    return {
+      ok: false,
+      status: 0,
+      error: redactSensitiveParams(err && err.message ? err.message : String(err)),
+      data: null,
+    };
   }
 
   if (res.status === 404) {
@@ -683,7 +706,12 @@ async function safeFetchJson(
     const data = JSON.parse(text);
     return { ok: true, status: res.status, error: null, data };
   } catch (err) {
-    return { ok: false, status: res.status, error: `Invalid JSON response: ${err.message}`, data: null };
+    return {
+      ok: false,
+      status: res.status,
+      error: `Invalid JSON response: ${redactSensitiveParams(err.message)}`,
+      data: null,
+    };
   }
 }
 
@@ -1203,7 +1231,13 @@ async function verifyBibFile(targetPath, options = {}) {
   if (ext !== ".bib" && ext !== ".ris") {
     throw new Error(`Unsupported file extension "${ext || "(none)"}": verify-bib expects a .bib or .ris file.`);
   }
-  const content = fs.readFileSync(abs, "utf8");
+  const maxFileBytes = options.maxFileBytes ?? MAX_REF_FILE_BYTES;
+  if (st.size > maxFileBytes) {
+    throw new Error(
+      `Reference file exceeds safety size limit (${Math.round(maxFileBytes / (1024 * 1024))} MB): ${path.basename(abs)}`
+    );
+  }
+  const content = decodeReferenceBuffer(fs.readFileSync(abs));
   const entries =
     ext === ".ris"
       ? parseRisEntries(content, path.basename(abs))
@@ -1318,9 +1352,11 @@ async function main() {
 
 module.exports = {
   ALLOWED_HOSTS,
+  MAX_REF_FILE_BYTES,
   VERSION,
   authorsMatch,
   computeTitleSimilarity,
+  decodeReferenceBuffer,
   deriveArxivDoi,
   detectDuplicates,
   extractAllAuthorSurnames,
@@ -1330,6 +1366,7 @@ module.exports = {
   parseBibEntries,
   parseRisEntries,
   parseVerifyArgs,
+  redactSensitiveParams,
   safeFetchJson,
   stripLatex,
   verifyBibEntries,

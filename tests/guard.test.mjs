@@ -1633,3 +1633,85 @@ test("Fase 22: offline guard flags duplicate BibTeX entry keys (case-insensitive
     assert.equal(dups[0].line, 2);
   });
 });
+
+test("Fase 26 (R6): .docx parser resists Zip-Slip traversal entries and XXE external-entity payloads", () => {
+  withTempDir((dir) => {
+    const sub = path.join(dir, "work");
+    fs.mkdirSync(sub, { recursive: true });
+
+    // 1. Zip-Slip: archive containing ../../zip-slip-pwned.txt alongside a valid word/document.xml
+    const slipDocx = buildZip([
+      { name: "../../zip-slip-pwned.txt", data: "SHOULD NEVER BE WRITTEN TO DISK", method: 0 },
+      {
+        name: "word/document.xml",
+        data: "<w:document><w:body><w:p><w:r><w:t>Evaluasi dilakukan sesuai protokol uji.</w:t></w:r></w:p></w:body></w:document>",
+        method: 8,
+      },
+    ]);
+    const slipFp = path.join(sub, "slip.docx");
+    fs.writeFileSync(slipFp, slipDocx);
+    const rSlip = runGuard(["check", "--strict", slipFp]);
+    assert.equal(rSlip.status, 0);
+    assert.equal(fs.existsSync(path.join(dir, "zip-slip-pwned.txt")), false, "Zip-Slip entry must never be extracted to disk");
+    assert.equal(fs.existsSync(path.join(sub, "zip-slip-pwned.txt")), false);
+
+    // 2. XXE: DOCTYPE external entity referencing a real local canary file must never be resolved
+    const secretFp = path.join(dir, "xxe-canary.txt");
+    fs.writeFileSync(secretFp, "XXE_SECRET_LEAKED_9911", "utf8");
+    const fileUrl = `file://${secretFp.replace(/\\/g, "/")}`;
+    const xxeXml =
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+      `<!DOCTYPE foo [<!ENTITY xxe SYSTEM "${fileUrl}">]>` +
+      `<w:document><w:body><w:p><w:r><w:t>Hasil &xxe; tercatat pada sistem.</w:t></w:r></w:p></w:body></w:document>`;
+    const xxeFp = path.join(sub, "xxe.docx");
+    fs.writeFileSync(xxeFp, buildSyntheticDocx(xxeXml));
+
+    const extracted = guardLib.extractDocxText(fs.readFileSync(xxeFp));
+    assert.ok(!extracted.includes("XXE_SECRET_LEAKED_9911"), "XXE external entity must never be resolved");
+    const rXxe = runGuard(["check", xxeFp]);
+    assert.equal(rXxe.status, 0);
+    assert.ok(!rXxe.stdout.includes("XXE_SECRET_LEAKED_9911"));
+  });
+});
+
+test("Fase 26 (R4): check and ledger JSON outputs never echo raw secret lines or process.env values", () => {
+  withTempDir((dir) => {
+    const fp = path.join(dir, "secrets-prose.md");
+    const fakeKey = "sk-live-CANARY998877665544332211";
+    const fakeUri = "postgres://admin:SuperSecretPass123@db.internal:5432/prod";
+    const fakeEnvLine = "API_SECRET_TOKEN=tok_canary_abc998877";
+    const envCanary = "SINURA_ENV_CANARY_44556677";
+
+    fs.writeFileSync(
+      fp,
+      [
+        "## Bab I Pendahuluan",
+        "",
+        `Dewasa ini konfigurasi contoh (${fakeKey}) dan ${fakeUri} sering salah disalin.`,
+        "",
+        "```dotenv",
+        fakeEnvLine,
+        "```",
+      ].join("\n"),
+      "utf8"
+    );
+
+    const runWithEnv = (args) =>
+      spawnSync(process.execPath, [GUARD_PATH, ...args], {
+        encoding: "utf8",
+        env: { ...process.env, SINURA_CANARY_SECRET: envCanary },
+      });
+
+    const rCheck = runWithEnv(["check", fp]);
+    assert.equal(rCheck.status, 0);
+    for (const secret of [fakeKey, "SuperSecretPass123", "tok_canary_abc998877", envCanary]) {
+      assert.ok(!rCheck.stdout.includes(secret), `check output must not leak "${secret}"`);
+    }
+
+    const rLedger = runWithEnv(["ledger", fp]);
+    assert.equal(rLedger.status, 0);
+    for (const secret of [fakeKey, "SuperSecretPass123", "tok_canary_abc998877", envCanary]) {
+      assert.ok(!rLedger.stdout.includes(secret), `ledger output must not leak "${secret}"`);
+    }
+  });
+});
