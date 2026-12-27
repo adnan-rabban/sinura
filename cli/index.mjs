@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { TARGETS, resolvePointerFile, resolveSkills, resolveTargets } from "./targets.mjs";
+import { SKILLS, TARGETS, resolvePointerFile, resolveSkills, resolveTargets } from "./targets.mjs";
 import { createPalette, detectTheme } from "./theme.mjs";
 import { getSymbols, renderError, renderInlineHeader, renderNoteBox, renderOutro } from "./ui.mjs";
 import { runDoctor } from "./doctor.mjs";
@@ -249,22 +249,70 @@ function copyDir(src, dest, cleanReplace = false, baseDir = path.dirname(dest)) 
   }
 }
 
+const POINTER_START = "<!-- sinura:pointer:start -->";
+const POINTER_END = "<!-- sinura:pointer:end -->";
+const POINTER_HEADING = "## Academic Skills (sinura)";
+
+export function stripManagedPointerBlock(content) {
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const norm = content.replace(/\r\n/g, "\n");
+
+  let updated = null;
+  const startIdx = norm.indexOf(POINTER_START);
+  const endIdx = startIdx !== -1 ? norm.indexOf(POINTER_END, startIdx + POINTER_START.length) : -1;
+  if (startIdx !== -1 && endIdx !== -1) {
+    let removeStart = startIdx;
+    let removeEnd = endIdx + POINTER_END.length;
+    if (removeEnd < norm.length && norm[removeEnd] === "\n") removeEnd += 1;
+    if (removeStart > 0 && norm[removeStart - 1] === "\n") removeStart -= 1;
+    // If block was at the very top followed by a blank line, also consume that separator newline
+    if (removeStart === 0 && norm[removeEnd] === "\n") removeEnd += 1;
+    updated = norm.slice(0, removeStart) + norm.slice(removeEnd);
+  } else {
+    // Fallback for legacy pre-v1.4.1 pointer blocks without HTML markers
+    const legacyRe = /(?:^|\n)## Academic Skills \(sinura\)\n[\s\S]*?(?=\n## |\n# |$)/;
+    const lm = norm.match(legacyRe);
+    if (lm && lm[0].includes("manuscript-guard.cjs")) {
+      let removeStart = lm.index;
+      let removeEnd = lm.index + lm[0].length;
+      if (removeEnd < norm.length && norm[removeEnd] === "\n") removeEnd += 1;
+      if (removeStart > 0 && norm[removeStart - 1] === "\n") removeStart -= 1;
+      if (removeStart === 0 && norm[removeEnd] === "\n") removeEnd += 1;
+      updated = norm.slice(0, removeStart) + norm.slice(removeEnd);
+    }
+  }
+
+  if (updated === null) return { changed: false, text: content };
+  const cleaned = updated.length > 0 && !updated.endsWith("\n") ? `${updated}\n` : updated;
+  return { changed: true, text: eol === "\r\n" ? cleaned.replace(/\n/g, "\r\n") : cleaned };
+}
+
 export function appendPointerIfMissing(dir, pointerFile, skillKeys, palette) {
   const sym = getSymbols(palette);
   const fullPath = path.resolve(dir, pointerFile);
   assertNoSymlinkEscape(dir, fullPath);
   const st = assertNotSymlink(fullPath);
-  const marker = "## Academic Skills (sinura)";
-  const block = `\n${marker}\n\nWhen writing, structuring, auditing, or defending academic manuscripts:\n1. Apply the installed academic skill(s): ${skillKeys.map((s) => `\`${s}\``).join(", ")} (invoke \`sinura\` as the single main entry point, or load \`sinura-structure\` / \`sinura-latex\` alongside it).\n2. Run \`node <sinura-skill-dir>/scripts/manuscript-guard.cjs check .\` during read-only audits to verify placeholders, prose hygiene, LaTeX tables/refs, and abstract word counts deterministically.\n`;
+  const block = [
+    "",
+    POINTER_START,
+    POINTER_HEADING,
+    "",
+    "When writing, structuring, auditing, or defending academic manuscripts:",
+    `1. Apply the installed academic skill(s): ${skillKeys.map((s) => `\`${s}\``).join(", ")} (invoke \`sinura\` as the single main entry point, or load \`sinura-structure\` / \`sinura-latex\` alongside it).`,
+    "2. Run `node <sinura-skill-dir>/scripts/manuscript-guard.cjs check .` during read-only audits to verify placeholders, prose hygiene, LaTeX tables/refs, and abstract word counts deterministically.",
+    POINTER_END,
+    "",
+  ].join("\n");
   if (st) {
     if (!st.isFile()) {
       throw new Error(`Refusing to modify non-regular pointer file: ${pointerFile}`);
     }
     const existing = fs.readFileSync(fullPath, "utf8");
-    if (existing.includes(marker) || existing.includes("manuscript-guard.cjs")) {
+    if (existing.includes(POINTER_START) || existing.includes(POINTER_HEADING) || existing.includes("manuscript-guard.cjs")) {
       return `${sym.done}  ${pointerFile} ${palette.muted("already references sinura academic skills")}`;
     }
-    fs.appendFileSync(fullPath, block, "utf8");
+    const prefix = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
+    fs.appendFileSync(fullPath, `${prefix}${block}`, "utf8");
     return `${sym.ok}  Appended pointer to ${palette.fg(pointerFile)}`;
   }
   const parentDir = path.dirname(fullPath);
@@ -273,6 +321,33 @@ export function appendPointerIfMissing(dir, pointerFile, skillKeys, palette) {
   assertNoSymlinkEscape(dir, fullPath);
   fs.writeFileSync(fullPath, `# Agent Instructions\n${block}`, "utf8");
   return `${sym.ok}  Created ${palette.fg(pointerFile)} with skill pointer`;
+}
+
+export function removePointerIfPresent(dir, pointerFile, palette) {
+  const sym = getSymbols(palette);
+  const fullPath = path.resolve(dir, pointerFile);
+  assertNoSymlinkEscape(dir, fullPath);
+  const st = assertNotSymlink(fullPath);
+  if (!st) return null;
+  if (!st.isFile()) {
+    throw new Error(`Refusing to modify non-regular pointer file: ${pointerFile}`);
+  }
+  const existing = fs.readFileSync(fullPath, "utf8");
+  const { changed, text } = stripManagedPointerBlock(existing);
+  if (!changed) return null;
+  fs.writeFileSync(fullPath, text, "utf8");
+  return `${sym.warn}  Removed pointer block from ${palette.fg(pointerFile)}`;
+}
+
+function hasAnyInstalledSkillForPointer(dir, pointerFile) {
+  for (const [key, info] of Object.entries(TARGETS)) {
+    if (resolvePointerFile(dir, key) !== pointerFile) continue;
+    const root = path.join(dir, info.rel);
+    for (const sk of Object.keys(SKILLS)) {
+      if (lstatSafe(path.join(root, sk, "SKILL.md"))) return true;
+    }
+  }
+  return false;
 }
 
 export function executeAction({ dir, skillKeys, target, customDir, isGlobal, update, uninstall, appendPointer, palette }) {
@@ -353,6 +428,18 @@ export function executeAction({ dir, skillKeys, target, customDir, isGlobal, upd
 
   if (appendPointer && !uninstall && !isGlobal && destinations.length === 1 && destinations[0].pointer) {
     summaryLines.push(appendPointerIfMissing(dir, destinations[0].pointer, skillKeys, palette));
+  }
+
+  if (uninstall && !isGlobal && !customDir) {
+    const checkedPointers = new Set();
+    for (const destInfo of destinations) {
+      if (!destInfo.pointer || checkedPointers.has(destInfo.pointer)) continue;
+      checkedPointers.add(destInfo.pointer);
+      if (!hasAnyInstalledSkillForPointer(dir, destInfo.pointer)) {
+        const cleaned = removePointerIfPresent(dir, destInfo.pointer, palette);
+        if (cleaned) summaryLines.push(cleaned);
+      }
+    }
   }
 
   return summaryLines;

@@ -11,7 +11,9 @@ import {
   appendPointerIfMissing,
   assertNoSymlinkEscape,
   assertNotSymlink,
+  executeAction,
   isPathWithin,
+  removePointerIfPresent,
 } from "../cli/index.mjs";
 import { createPalette } from "../cli/theme.mjs";
 
@@ -416,5 +418,100 @@ test("Fase 17: path containment & symlink guards block parent/target/dangling sy
     const msg = appendPointerIfMissing(proj, "GEMINI.md", ["sinura"], palette);
     assert.match(msg, /Created/);
     assert.match(fs.readFileSync(path.join(proj, "GEMINI.md"), "utf8"), /## Academic Skills \(sinura\)/);
+  });
+});
+
+test("Fase 25: --uninstall cleans managed and legacy pointer blocks safely while preserving unrelated content and multi-skill installs", () => {
+  withTempDir((tmpRoot) => {
+    const palette = createPalette("dark", false);
+
+    // 1. Round-trip on file with pre-existing content (before + after) -> byte-identical restoration
+    const proj = path.join(tmpRoot, "proj1");
+    fs.mkdirSync(proj, { recursive: true });
+    const claudeMd = path.join(proj, "CLAUDE.md");
+    const preContent = "# Project Instructions\n\nKeep code concise.\n";
+    fs.writeFileSync(claudeMd, preContent, "utf8");
+
+    executeAction({
+      dir: proj,
+      skillKeys: ["sinura", "sinura-latex"],
+      target: "claude",
+      customDir: null,
+      isGlobal: false,
+      update: false,
+      uninstall: false,
+      appendPointer: true,
+      palette,
+    });
+    const afterInstall = fs.readFileSync(claudeMd, "utf8");
+    assert.match(afterInstall, /<!-- sinura:pointer:start -->/);
+    assert.match(afterInstall, /## Academic Skills \(sinura\)/);
+    assert.match(afterInstall, /<!-- sinura:pointer:end -->/);
+
+    // Append unrelated trailing user section after the managed block
+    const trailing = "\n## Local Build Notes\n\nRun npm test.\n";
+    fs.writeFileSync(claudeMd, afterInstall + trailing, "utf8");
+
+    // Partial uninstall (sinura-latex only) must keep pointer while sinura core remains installed
+    const rPartial = runCli(["--skill", "sinura-latex", "--target", "claude", "--dir", proj, "--uninstall"]);
+    assert.equal(rPartial.status, 0);
+    assert.match(fs.readFileSync(claudeMd, "utf8"), /<!-- sinura:pointer:start -->/);
+
+    // Removing the last skill cleans the managed block while preserving both leading and trailing user content
+    const rFinal = runCli(["--skill", "sinura", "--target", "claude", "--dir", proj, "--uninstall"]);
+    assert.equal(rFinal.status, 0);
+    assert.match(rFinal.stdout, /Removed pointer block from CLAUDE\.md/);
+    assert.equal(
+      fs.readFileSync(claudeMd, "utf8"),
+      preContent + trailing,
+      "Unrelated content before and after the sinura block must remain byte-identical"
+    );
+
+    // 2. Shared pointer across targets (agents + cursor both use AGENTS.md)
+    const projShared = path.join(tmpRoot, "proj-shared");
+    fs.mkdirSync(projShared, { recursive: true });
+    executeAction({
+      dir: projShared,
+      skillKeys: ["sinura"],
+      target: "agents",
+      customDir: null,
+      isGlobal: false,
+      update: false,
+      uninstall: false,
+      appendPointer: true,
+      palette,
+    });
+    assert.equal(runCli(["--skill", "sinura", "--target", "cursor", "--dir", projShared]).status, 0);
+    assert.equal(runCli(["--skill", "sinura", "--target", "cursor", "--dir", projShared, "--uninstall"]).status, 0);
+    assert.match(
+      fs.readFileSync(path.join(projShared, "AGENTS.md"), "utf8"),
+      /<!-- sinura:pointer:start -->/,
+      "Shared AGENTS.md pointer must stay while .agents/skills/sinura is still installed"
+    );
+    assert.equal(runCli(["--skill", "sinura", "--target", "agents", "--dir", projShared, "--uninstall"]).status, 0);
+    assert.doesNotMatch(fs.readFileSync(path.join(projShared, "AGENTS.md"), "utf8"), /sinura:pointer:start/);
+
+    // 3. Legacy pointer block (pre-v1.4.1 without HTML markers) is also cleanly removed on uninstall
+    const projLegacy = path.join(tmpRoot, "proj-legacy");
+    fs.mkdirSync(projLegacy, { recursive: true });
+    const legacyBefore = "# Agent Rules\n\nExisting team rule.\n";
+    const legacyBlock =
+      "\n## Academic Skills (sinura)\n\nWhen writing, structuring, auditing, or defending academic manuscripts:\n1. Apply the installed academic skill(s): `sinura`.\n2. Run `node <sinura-skill-dir>/scripts/manuscript-guard.cjs check .` during read-only audits.\n";
+    const geminiMd = path.join(projLegacy, "GEMINI.md");
+    fs.writeFileSync(geminiMd, legacyBefore + legacyBlock, "utf8");
+    assert.equal(runCli(["--skill", "sinura", "--target", "gemini", "--dir", projLegacy]).status, 0);
+    assert.equal(runCli(["--skill", "sinura", "--target", "gemini", "--dir", projLegacy, "--uninstall"]).status, 0);
+    assert.equal(fs.readFileSync(geminiMd, "utf8"), legacyBefore);
+
+    // 4. Symlink pointer guard on removePointerIfPresent
+    const outside = path.join(tmpRoot, "outside-ptr");
+    fs.mkdirSync(outside, { recursive: true });
+    const secret = path.join(outside, "AGENTS.md");
+    fs.writeFileSync(secret, "<!-- sinura:pointer:start -->\n## Academic Skills (sinura)\n<!-- sinura:pointer:end -->\n", "utf8");
+    const projSym = path.join(tmpRoot, "proj-sym");
+    fs.mkdirSync(projSym, { recursive: true });
+    createDirLink(outside, path.join(projSym, ".agents"));
+    assert.throws(() => removePointerIfPresent(projSym, ".agents/AGENTS.md", palette), /symbolic link/i);
+    assert.match(fs.readFileSync(secret, "utf8"), /sinura:pointer:start/, "Outside symlink target must remain untouched");
   });
 });
