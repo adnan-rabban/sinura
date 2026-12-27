@@ -1,0 +1,6 @@
+# Require maintainer review for skills, standalone prompts, CLI installer, and workflows
+/skills/** @adnan-rabban
+/docs/sinura-office-prompt.md @adnan-rabban
+/docs/sinura-lite.md @adnan-rabban
+/cli/** @adnan-rabban
+/.github/workflows/** @adnan-rabban

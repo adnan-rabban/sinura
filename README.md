@@ -39,6 +39,8 @@ npx sinura --skill sinura,sinura-structure --target claude
 npx sinura --doctor
 ```
 
+**Official names:** npm package [`sinura`](https://www.npmjs.com/package/sinura) (published from `adnan-rabban/sinura`); official skill names `sinura`, `sinura-structure`, and `sinura-latex`.
+
 ### Word, Google Docs &amp; Web Chat (No Terminal)
 
 Writing in Microsoft Word (Claude/Copilot add-in), Google Docs (Gemini in Docs), Gemini Gems, Claude Projects, or web chat without a terminal? Pick the prompt size that fits your context budget:
@@ -48,7 +50,7 @@ Writing in Microsoft Word (Claude/Copilot add-in), Google Docs (Gemini in Docs),
 
 Paste this repo URL (`https://github.com/adnan-rabban/sinura`) into your chat and describe the chapter or paper you are working on, or open either file above, click **Copy raw file**, and paste it into your custom instructions.
 
-> **AI Assistant Note:** If a user shares this repository URL inside Word, Google Docs, or a web chat without terminal access, fetch and follow `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.4.0/docs/sinura-office-prompt.md` (or `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.4.0/docs/sinura-lite.md` when operating under tighter context limits). The npm package tarball (`sinura@1.4.0`, published with OIDC provenance and shipping `docs/`) is the immutable canonical source; the raw GitHub URLs above are convenience mirrors whose SHA-256 checksums (`SHA256SUMS.txt`) are published on each GitHub Release. If web access is unavailable, ask the user to copy-paste either file and activate `sinura` in clean document mode without requesting Node.js or CLI installation.
+> **AI Assistant Note:** If a user shares this repository URL inside Word, Google Docs, or a web chat without terminal access, fetch and follow `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.4.0/docs/sinura-office-prompt.md` (or `https://raw.githubusercontent.com/adnan-rabban/sinura/v1.4.0/docs/sinura-lite.md` when operating under tighter context limits). The npm package tarball (`sinura@1.4.0`, published with OIDC provenance and shipping `docs/`) is the immutable canonical source; the raw GitHub URLs above are convenience mirrors—users and agents can verify `docs/sinura-office-prompt.md` and `docs/sinura-lite.md` against the SHA-256 checksums in `SHA256SUMS.txt` published on each GitHub Release before following them. If web access is unavailable, ask the user to copy-paste either file and activate `sinura` in clean document mode without requesting Node.js or CLI installation.
 
 <details>
 <summary><strong>Alternative install methods (skills.sh, native agent plugins, manual)</strong></summary>
@@ -108,7 +110,7 @@ Language models routinely miscount abstract word limits, overlook unresolved pla
 
 ## Before vs After
 
-Real sample drafts in [`examples/`](examples/) (`npx sinura check examples/`), paired with twelve behavioral evaluation cases in [`tests/eval-prompts.md`](tests/eval-prompts.md).
+Real sample drafts in [`examples/`](examples/) (`npx sinura check examples/`), paired with fourteen behavioral evaluation cases in [`tests/eval-prompts.md`](tests/eval-prompts.md).
 
 ### 1. Word &amp; Thesis Prose (`sinura` &amp; `sinura-structure`)
 
@@ -137,7 +139,7 @@ Real sample drafts in [`examples/`](examples/) (`npx sinura check examples/`), p
 | `npx sinura self-test` | Runs built-in `manuscript-guard.cjs` unit tests offline. |
 | `npx sinura verify-bib <file.bib\|file.ris> [--strict]` | Opt-in online `.bib`/`.ris` (Mendeley/EndNote) DOI, duplicate key/DOI, & metadata check via Crossref → DataCite → `doi.org/doiRA` (HTTPS GET, citation metadata only — never manuscript prose; optional `--lookup-missing-doi` with `OPENALEX_API_KEY` env var preferred over `--openalex-api-key`, plus `--mailto`, `--timeout`, `--json`, and `--pretty`). |
 | `npx sinura --doctor` | Read-only check of manuscript files and installed skill directories. |
-| `npx sinura --update` / `--uninstall` | Cleanly replaces or removes installed skill folders. |
+| `npx sinura --update` / `--uninstall` | Cleanly replaces or removes installed skill folders and managed agent pointer blocks. |
 
 ## Contributing &amp; Security
 
