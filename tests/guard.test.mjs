@@ -1857,3 +1857,121 @@ test("Fase 29: missing, out-of-root, and macro includes are flagged; comments, c
   });
 });
 
+test("Fase 30: .docx scans footnotes, endnotes, headers, footers, and text boxes in check and ledger", () => {
+  withTempDir((dir) => {
+    const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const para = (t) => `<w:p><w:r><w:t>${t}</w:t></w:r></w:p>`;
+    const fp = path.join(dir, "notes.docx");
+
+    const docWithTextBox =
+      `<w:document ${W_NS}><w:body>` +
+      `<w:p><w:r><w:t>Pendahuluan</w:t></w:r>` +
+      `<w:r><w:drawing><w:txbxContent><w:p><w:r><w:t>TBD</w:t></w:r></w:p><w:p><w:r><w:t>[FIG-01: diagram]</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r>` +
+      `<w:r><w:t>lanjutan.</w:t></w:r></w:p>` +
+      `</w:body></w:document>`;
+
+    fs.writeFileSync(
+      fp,
+      buildZip([
+        { name: "word/document.xml", data: docWithTextBox, method: 8 },
+        {
+          name: "word/_rels/document.xml.rels",
+          data: [
+            "<Relationships>",
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="./header1.xml"/>',
+            '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>',
+            '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="../evil.xml"/>',
+            "</Relationships>",
+          ].join(""),
+          method: 0,
+        },
+        { name: "word/footnotes.xml", data: `<w:footnotes ${W_NS}><w:footnote w:id="1">${para("[CITE-09]")}</w:footnote></w:footnotes>`, method: 8 },
+        { name: "word/endnotes.xml", data: `<w:endnotes ${W_NS}><w:endnote w:id="1">${para("[DATA-02]")}</w:endnote></w:endnotes>`, method: 8 },
+        { name: "word/header1.xml", data: `<w:hdr ${W_NS}>${para("TBD")}</w:hdr>`, method: 8 },
+        { name: "word/footer1.xml", data: `<w:ftr ${W_NS}>${para("FIXME")}</w:ftr>`, method: 8 },
+        { name: "evil.xml", data: `<w:hdr ${W_NS}>${para("REVOLUSIONER")}</w:hdr>`, method: 0 },
+      ])
+    );
+
+    const res = runGuard(["check", fp, "--final"]);
+    assert.equal(res.status, 1);
+    assert.equal(res.json.open_placeholders_count, 3, "Must detect [FIG-01] in text box + [CITE-09] + [DATA-02]");
+    const files = res.json.mechanical_findings.map((f) => f.file).sort();
+    assert.deepEqual(files, ["notes.docx", "notes.docx#footer1", "notes.docx#header1"]);
+    assert.ok(!files.some((f) => /evil/.test(f)), "Traversal rel target ../evil.xml must be ignored");
+
+    const led = runGuard(["ledger", fp]);
+    assert.equal(led.status, 0);
+    assert.equal(led.json.open_placeholders.length, 3);
+    assert.ok(led.json.open_placeholders.some((p) => p.file === "notes.docx#footnotes" && p.token.includes("CITE-09")));
+    assert.ok(led.json.open_placeholders.some((p) => p.file === "notes.docx#endnotes" && p.token.includes("DATA-02")));
+  });
+});
+
+test("Fase 30: .docx side parts ignore Track Changes deletions, footnote separators, running ABSTRAK headers, cross-footnote openers, and enforce cumulative ZIP budget", () => {
+  withTempDir((dir) => {
+    const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const para = (t) => `<w:p><w:r><w:t>${t}</w:t></w:r></w:p>`;
+    const cleanFp = path.join(dir, "clean-side.docx");
+
+    fs.writeFileSync(
+      cleanFp,
+      buildZip([
+        { name: "word/document.xml", data: `<w:document ${W_NS}><w:body>${para("Evaluasi sistem berjalan baik.")}</w:body></w:document>`, method: 8 },
+        {
+          name: "word/_rels/document.xml.rels",
+          data: '<Relationships><Relationship Target="header1.xml"/></Relationships>',
+          method: 0,
+        },
+        {
+          name: "word/header1.xml",
+          data: `<w:hdr ${W_NS}>${para("ABSTRAK")}${para("Halaman ii")}</w:hdr>`,
+          method: 8,
+        },
+        {
+          name: "word/footnotes.xml",
+          data: [
+            `<w:footnotes ${W_NS}>`,
+            `<w:footnote w:type="separator" w:id="-1">${para("— --- —")}</w:footnote>`,
+            `<w:footnote w:type="continuationSeparator" w:id="0">${para("—")}</w:footnote>`,
+            `<w:footnote w:id="1"><w:p><w:del><w:r><w:delText>TBD</w:delText></w:r></w:del><w:r><w:t>Selain itu, catatan pertama.</w:t></w:r></w:p></w:footnote>`,
+            `<w:footnote w:id="2">${para("Selain itu, catatan kedua.")}</w:footnote>`,
+            `<w:footnote w:id="3">${para("Selain itu, catatan ketiga.")}</w:footnote>`,
+            `</w:footnotes>`,
+          ].join(""),
+          method: 8,
+        },
+      ])
+    );
+
+    const res = runGuard(["check", cleanFp, "--prose-lint", "--final"]);
+    assert.equal(res.status, 0, `Unexpected findings: ${JSON.stringify(res.json?.mechanical_findings)}`);
+
+    // Cumulative ZIP-bomb guard: 4 headers x 6 KB = 24 KB > 16 KB total budget (each individually < 16 KB)
+    const chunk = `<w:hdr ${W_NS}><w:p><w:r><w:t>${"A".repeat(6 * 1024)}</w:t></w:r></w:p></w:hdr>`;
+    const multiBomb = buildZip([
+      { name: "word/document.xml", data: `<w:document ${W_NS}><w:body>${para("Ok.")}</w:body></w:document>`, method: 8 },
+      {
+        name: "word/_rels/document.xml.rels",
+        data: [
+          "<Relationships>",
+          '<Relationship Target="header1.xml"/>',
+          '<Relationship Target="header2.xml"/>',
+          '<Relationship Target="header3.xml"/>',
+          '<Relationship Target="header4.xml"/>',
+          "</Relationships>",
+        ].join(""),
+        method: 0,
+      },
+      { name: "word/header1.xml", data: chunk, method: 8 },
+      { name: "word/header2.xml", data: chunk, method: 8 },
+      { name: "word/header3.xml", data: chunk, method: 8 },
+      { name: "word/header4.xml", data: chunk, method: 8 },
+    ]);
+    assert.throws(
+      () => guardLib.extractDocxParts(multiBomb, { maxOutputBytes: 16 * 1024 }),
+      /exceeds safety limit/i,
+      "Cumulative XML inflation across multiple side parts must respect total budget"
+    );
+  });
+});

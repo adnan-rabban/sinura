@@ -37,6 +37,7 @@ const SUPPORTED_EXTS = new Set([".md", ".tex", ".txt", ".qmd", ".docx"]);
 const MAX_DOCX_BYTES = 25 * 1024 * 1024;
 const MAX_DOCX_XML_BYTES = 30 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 5000;
+const MAX_DOCX_SIDE_PARTS = 64;
 const PRIMARY_BIB_TYPES = new Set(["article", "inproceedings", "conference"]);
 
 const EYD_V_REPLACEMENTS = Object.freeze({
@@ -247,7 +248,7 @@ function collectFiles(targetPath) {
   return out.sort();
 }
 
-function extractZipEntry(buf, targetName, { maxInputBytes = MAX_DOCX_BYTES, maxOutputBytes = MAX_DOCX_XML_BYTES } = {}) {
+function parseZipArchive(buf, { maxInputBytes = MAX_DOCX_BYTES } = {}) {
   if (!Buffer.isBuffer(buf) || buf.length < 22) {
     throw new Error("Invalid .docx archive (file is empty or truncated).");
   }
@@ -289,7 +290,7 @@ function extractZipEntry(buf, targetName, { maxInputBytes = MAX_DOCX_BYTES, maxO
     throw new Error("Corrupted .docx archive (ZIP Central Directory out of bounds).");
   }
 
-  const wanted = targetName.replace(/^\/+/, "").toLowerCase();
+  const entries = new Map();
   let pos = cdOffset;
   for (let n = 0; n < entryCount; n++) {
     if (pos + 46 > cdOffset + cdSize || buf.readUInt32LE(pos) !== 0x02014b50) {
@@ -307,47 +308,66 @@ function extractZipEntry(buf, targetName, { maxInputBytes = MAX_DOCX_BYTES, maxO
     if (nameEnd + extraLen + commentLen > cdOffset + cdSize) {
       throw new Error("Corrupted .docx archive (ZIP entry metadata truncated).");
     }
-    const entryName = buf.subarray(pos + 46, nameEnd).toString("utf8").replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+    const entryName = buf
+      .subarray(pos + 46, nameEnd)
+      .toString("utf8")
+      .replace(/\\/g, "/")
+      .replace(/^\/+/, "")
+      .toLowerCase();
     pos = nameEnd + extraLen + commentLen;
-
-    if (entryName !== wanted) continue;
-    if ((flags & 1) !== 0) {
-      throw new Error("Encrypted .docx archive is not supported; remove password protection first.");
+    if (!entries.has(entryName)) {
+      entries.set(entryName, { flags, method, compSize, uncompSize, localHeaderOffset });
     }
-    if (uncompSize > maxOutputBytes) {
+  }
+  return entries;
+}
+
+function readZipEntryFromIndex(buf, entries, targetName, maxOutputBytes = MAX_DOCX_XML_BYTES) {
+  const wanted = targetName.replace(/^\/+/, "").toLowerCase();
+  const meta = entries.get(wanted);
+  if (!meta) return null;
+  const { flags, method, compSize, uncompSize, localHeaderOffset } = meta;
+
+  if ((flags & 1) !== 0) {
+    throw new Error("Encrypted .docx archive is not supported; remove password protection first.");
+  }
+  if (uncompSize > maxOutputBytes) {
+    throw new Error(`Decompressed .docx XML exceeds safety limit (${Math.round(maxOutputBytes / (1024 * 1024))} MB).`);
+  }
+  if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+    throw new Error("Corrupted .docx archive (invalid ZIP local file header).");
+  }
+  const lhNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+  const lhExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+  const dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen;
+  if (dataStart + compSize > buf.length) {
+    throw new Error("Corrupted .docx archive (compressed entry data truncated).");
+  }
+  const compData = buf.subarray(dataStart, dataStart + compSize);
+  if (method === 0) {
+    if (compData.length > maxOutputBytes) {
       throw new Error(`Decompressed .docx XML exceeds safety limit (${Math.round(maxOutputBytes / (1024 * 1024))} MB).`);
     }
-    if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
-      throw new Error("Corrupted .docx archive (invalid ZIP local file header).");
-    }
-    const lhNameLen = buf.readUInt16LE(localHeaderOffset + 26);
-    const lhExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
-    const dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen;
-    if (dataStart + compSize > buf.length) {
-      throw new Error("Corrupted .docx archive (compressed entry data truncated).");
-    }
-    const compData = buf.subarray(dataStart, dataStart + compSize);
-    if (method === 0) {
-      if (compData.length > maxOutputBytes) {
-        throw new Error(`Decompressed .docx XML exceeds safety limit (${Math.round(maxOutputBytes / (1024 * 1024))} MB).`);
-      }
-      return compData;
-    }
-    if (method === 8) {
-      try {
-        return zlib.inflateRawSync(compData, { maxOutputLength: maxOutputBytes });
-      } catch (err) {
-        if (err && (err.code === "ERR_BUFFER_TOO_LARGE" || /maxOutputLength/i.test(String(err.message)))) {
-          throw new Error(
-            `Decompressed .docx XML exceeds safety limit (${Math.round(maxOutputBytes / (1024 * 1024))} MB; possible ZIP bomb).`
-          );
-        }
-        throw new Error(`Failed to decompress .docx entry "${targetName}": ${err.message}`);
-      }
-    }
-    throw new Error(`Unsupported ZIP compression method (${method}) in .docx archive.`);
+    return compData;
   }
-  return null;
+  if (method === 8) {
+    try {
+      return zlib.inflateRawSync(compData, { maxOutputLength: maxOutputBytes });
+    } catch (err) {
+      if (err && (err.code === "ERR_BUFFER_TOO_LARGE" || /maxOutputLength/i.test(String(err.message)))) {
+        throw new Error(
+          `Decompressed .docx XML exceeds safety limit (${Math.round(maxOutputBytes / (1024 * 1024))} MB; possible ZIP bomb).`
+        );
+      }
+      throw new Error(`Failed to decompress .docx entry "${targetName}": ${err.message}`);
+    }
+  }
+  throw new Error(`Unsupported ZIP compression method (${method}) in .docx archive.`);
+}
+
+function extractZipEntry(buf, targetName, { maxInputBytes = MAX_DOCX_BYTES, maxOutputBytes = MAX_DOCX_XML_BYTES } = {}) {
+  const entries = parseZipArchive(buf, { maxInputBytes });
+  return readZipEntryFromIndex(buf, entries, targetName, maxOutputBytes);
 }
 
 function decodeXmlEntities(str) {
@@ -499,7 +519,7 @@ function extractBalancedElements(xml, tagName) {
 function extractParagraphInfo(pInner, styleMap, { singleLine = false } = {}) {
   let headingLevel = 0;
   let isQuote = false;
-  const pPrMatch = pInner.match(/<w:pPr\b[^>]*>([\s\S]*?)<\/w:pPr>/i);
+  const pPrMatch = pInner.match(/^\s*<w:pPr\b[^>]*>([\s\S]*?)<\/w:pPr>/i);
   if (pPrMatch) {
     const pPr = pPrMatch[1];
     const styleMatch = pPr.match(/<w:pStyle\b[^>]*\bw:val="([^"]+)"/i);
@@ -518,16 +538,19 @@ function extractParagraphInfo(pInner, styleMap, { singleLine = false } = {}) {
   }
 
   let text = "";
-  const tokenRe = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:(tab|br|cr|noBreakHyphen)\b[^>]*\/?>/gi;
+  const tokenRe =
+    /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:(tab|br|cr|noBreakHyphen)\b[^>]*\/?>|<\/w:p>|<\/?w:txbxContent\b[^>]*>/gi;
   let tm;
   while ((tm = tokenRe.exec(pInner)) !== null) {
     if (tm[1] !== undefined) {
       text += decodeXmlEntities(tm[1]);
-    } else {
+    } else if (tm[2] !== undefined) {
       const kind = tm[2].toLowerCase();
       if (kind === "tab") text += " ";
       else if (kind === "nobreakhyphen") text += "-";
       else text += singleLine ? " " : "\n";
+    } else if (text.length > 0 && !text.endsWith("\n") && !text.endsWith(" ")) {
+      text += singleLine ? " " : "\n";
     }
   }
   return { text, headingLevel, isQuote };
@@ -604,24 +627,147 @@ function convertDocxXmlToText(docXml, stylesXml = "") {
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
 }
 
-function extractDocxText(buffer, options = {}) {
-  const docBuf = extractZipEntry(buffer, "word/document.xml", options);
+function stripDocxNoteSeparators(xml) {
+  let out = xml;
+  for (const tag of ["w:footnote", "w:endnote"]) {
+    const openPrefix = `<${tag}`;
+    const lowerOut = out.toLowerCase();
+    let result = "";
+    let cursor = 0;
+    while (cursor < out.length) {
+      const idx = findNextValidTag(out, lowerOut, openPrefix, cursor);
+      if (idx === -1) break;
+      const openEnd = out.indexOf(">", idx);
+      if (openEnd === -1) break;
+      const openTag = out.slice(idx, openEnd + 1);
+      if (/\bw:type\s*=\s*["'](?:separator|continuationSeparator|continuationNotice)["']/i.test(openTag)) {
+        const elem = extractSingleBalancedElement(out, lowerOut, idx, tag);
+        if (!elem) break;
+        result += out.slice(cursor, idx);
+        cursor = elem.end;
+      } else {
+        result += out.slice(cursor, openEnd + 1);
+        cursor = openEnd + 1;
+      }
+    }
+    result += out.slice(cursor);
+    out = result;
+  }
+  return out;
+}
+
+function normalizeWordZipTarget(rawTarget) {
+  let t = String(rawTarget || "").trim().replace(/\\/g, "/");
+  if (!t || /^[a-z]+:/i.test(t)) return null;
+  t = t.startsWith("/") ? t.replace(/^\/+/, "") : `word/${t}`;
+  const segments = [];
+  for (const seg of t.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") return null;
+    segments.push(seg);
+  }
+  if (segments.length < 2 || segments[0].toLowerCase() !== "word") return null;
+  const normalized = segments.join("/");
+  if (!/\.xml$/i.test(normalized)) return null;
+  return normalized;
+}
+
+function collectDocxSidePartTargets(relsXml) {
+  const targets = new Map([
+    ["word/footnotes.xml", "word/footnotes.xml"],
+    ["word/endnotes.xml", "word/endnotes.xml"],
+  ]);
+  if (relsXml) {
+    for (const m of relsXml.matchAll(/<Relationship\b([^>]*)>/gi)) {
+      const attrs = m[1];
+      if (/\bTargetMode\s*=\s*["']External["']/i.test(attrs)) continue;
+      const targetMatch = attrs.match(/\bTarget\s*=\s*["']([^"']+)["']/i);
+      if (!targetMatch) continue;
+      const typeMatch = attrs.match(/\bType\s*=\s*["']([^"']+)["']/i);
+      const isSideType = Boolean(typeMatch && /\/(?:header|footer|footnotes|endnotes)$/i.test(typeMatch[1].trim()));
+      const normalized = normalizeWordZipTarget(targetMatch[1]);
+      if (!normalized) continue;
+      const baseName = normalized.slice(normalized.lastIndexOf("/") + 1);
+      const isSideName = /^(?:header|footer|footnotes|endnotes)\d*\.xml$/i.test(baseName);
+      if (isSideType || isSideName) {
+        const key = normalized.toLowerCase();
+        if (!targets.has(key)) targets.set(key, normalized);
+      }
+    }
+  }
+  return [...targets.values()].sort();
+}
+
+// Single-pass .docx extractor sharing one cumulative decompressed XML budget across body and side parts.
+function extractDocxParts(buffer, options = {}) {
+  const maxInputBytes = options.maxInputBytes ?? MAX_DOCX_BYTES;
+  const maxTotalXmlBytes = options.maxOutputBytes ?? MAX_DOCX_XML_BYTES;
+  const maxSideParts = options.maxSideParts ?? MAX_DOCX_SIDE_PARTS;
+  const entries = parseZipArchive(buffer, { maxInputBytes });
+  let remainingXmlBytes = maxTotalXmlBytes;
+
+  const takeEntry = (entryPath) => {
+    if (remainingXmlBytes <= 0) {
+      throw new Error(
+        `Decompressed .docx XML exceeds safety limit (${Math.round(maxTotalXmlBytes / (1024 * 1024))} MB cumulative; possible ZIP bomb).`
+      );
+    }
+    const out = readZipEntryFromIndex(buffer, entries, entryPath, remainingXmlBytes);
+    if (out) {
+      remainingXmlBytes -= out.length;
+    }
+    return out;
+  };
+
+  const docBuf = takeEntry("word/document.xml");
   if (!docBuf) {
     throw new Error("Invalid .docx archive (missing word/document.xml).");
   }
-  const stylesBuf = extractZipEntry(buffer, "word/styles.xml", options);
-  return convertDocxXmlToText(docBuf.toString("utf8"), stylesBuf ? stylesBuf.toString("utf8") : "");
+  const stylesBuf = takeEntry("word/styles.xml");
+  const stylesXml = stylesBuf ? stylesBuf.toString("utf8") : "";
+  const bodyText = convertDocxXmlToText(docBuf.toString("utf8"), stylesXml);
+
+  const relsBuf = takeEntry("word/_rels/document.xml.rels");
+  const relsXml = relsBuf ? relsBuf.toString("utf8") : "";
+  const sideTargets = collectDocxSidePartTargets(relsXml);
+  if (sideTargets.length > maxSideParts) {
+    throw new Error(`.docx archive exceeds maximum safe side-part count (${maxSideParts}).`);
+  }
+
+  const sideParts = [];
+  for (const target of sideTargets) {
+    const partBuf = takeEntry(target);
+    if (!partBuf) continue;
+    const rawXml = stripDocxNoteSeparators(partBuf.toString("utf8"));
+    const text = convertDocxXmlToText(rawXml, stylesXml);
+    if (text.trim()) {
+      const label = target.replace(/^word\//i, "").replace(/\.xml$/i, "");
+      sideParts.push({ name: label, text });
+    }
+  }
+
+  return { bodyText, sideParts };
 }
 
-function readManuscriptText(filePath, ext) {
+function extractDocxText(buffer, options = {}) {
+  return extractDocxParts(buffer, options).bodyText;
+}
+
+function readManuscriptParts(filePath, ext) {
   if (ext === ".docx") {
     const st = fs.statSync(filePath);
     if (st.size > MAX_DOCX_BYTES) {
-      throw new Error(`.docx file exceeds safety size limit (${Math.round(MAX_DOCX_BYTES / (1024 * 1024))} MB): ${path.basename(filePath)}`);
+      throw new Error(
+        `.docx file exceeds safety size limit (${Math.round(MAX_DOCX_BYTES / (1024 * 1024))} MB): ${path.basename(filePath)}`
+      );
     }
-    return extractDocxText(fs.readFileSync(filePath));
+    return extractDocxParts(fs.readFileSync(filePath));
   }
-  return fs.readFileSync(filePath, "utf8");
+  return { bodyText: fs.readFileSync(filePath, "utf8"), sideParts: [] };
+}
+
+function readManuscriptText(filePath, ext) {
+  return readManuscriptParts(filePath, ext).bodyText;
 }
 
 function detectYamlFrontmatterEnd(lines) {
@@ -2050,7 +2196,9 @@ function scanText(text, relName, ext, options = {}) {
     scanRepeatedOpeners(activeLines, isTex, relName, state.findings);
   }
 
-  const abstracts = scanAbstracts(text, isTex, activeLines, relName, state.findings, options);
+  const abstracts = options.skipAbstracts
+    ? []
+    : scanAbstracts(text, isTex, activeLines, relName, state.findings, options);
 
   return {
     ...state,
@@ -2321,8 +2469,8 @@ function scanTarget(targetPath, options = {}) {
     const rel = path.relative(root, fp) || path.basename(fp);
     const ext = path.extname(fp).toLowerCase();
     if (ext === ".tex") aggregate.texFilesCount += 1;
-    const text = readManuscriptText(fp, ext);
-    const res = scanText(text, rel, ext === ".docx" ? ".md" : ext, options);
+    const { bodyText, sideParts } = readManuscriptParts(fp, ext);
+    const res = scanText(bodyText, rel, ext === ".docx" ? ".md" : ext, options);
     aggregate.placeholders.push(...res.placeholders);
     aggregate.findings.push(...res.findings);
     for (const l of res.labels) aggregate.labels.add(l);
@@ -2338,6 +2486,15 @@ function scanTarget(targetPath, options = {}) {
     aggregate.sections.push(...res.sections);
     aggregate.eqLabels.push(...res.eqLabels);
     aggregate.abstracts.push(...res.abstracts);
+
+    if (sideParts.length > 0) {
+      const sideOpts = { ...options, skipAbstracts: true, proseLint: false };
+      for (const part of sideParts) {
+        const side = scanText(part.text, `${rel}#${part.name}`, ".md", sideOpts);
+        aggregate.placeholders.push(...side.placeholders);
+        aggregate.findings.push(...side.findings);
+      }
+    }
   }
 
   return aggregate;
@@ -3134,6 +3291,7 @@ module.exports = {
   countWords,
   expandTexIncludes,
   extractAbstracts,
+  extractDocxParts,
   extractDocxText,
   parseBibContent,
   runCheck,
