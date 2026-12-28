@@ -1715,3 +1715,145 @@ test("Fase 26 (R4): check and ledger JSON outputs never echo raw secret lines or
     }
   });
 });
+
+test("Fase 29: single main.tex check and ledger recursively scan \\include, \\input, \\subfile, \\import, and \\subimport", () => {
+  withTempDir((dir) => {
+    fs.mkdirSync(path.join(dir, "chapters", "nested"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "refs.bib"),
+      "@article{real2024, author={Putra, A.}, title={Valid Study}, journal={IEEE Access}, year={2024}}\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(dir, "main.tex"),
+      [
+        "\\documentclass{book}",
+        "\\begin{document}",
+        "\\include{chapters/bab1}",
+        "\\import{chapters/}{bab2}",
+        "\\bibliography{refs}",
+        "\\end{document}",
+      ].join("\n"),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(dir, "chapters", "bab1.tex"),
+      "\\section{Pendahuluan}\\label{sec:intro}\n\\input{chapters/sub}\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(dir, "chapters", "sub.tex"),
+      "Nilai [DATA-01] dan TBD dengan \\cite{real2024} serta \\ref{tab:missing}.\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(dir, "chapters", "bab2.tex"),
+      "\\subimport{nested/}{detail}\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(dir, "chapters", "nested", "detail.tex"),
+      "\\section{Detail}\nLihat Bagian~\\ref{sec:intro}.\n",
+      "utf8"
+    );
+
+    const res = runGuard(["check", path.join(dir, "main.tex"), "--final"]);
+    assert.equal(res.status, 1);
+    assert.equal(res.json.files_scanned, 5);
+    assert.equal(res.json.open_placeholders_count, 1);
+    assert.ok(res.json.mechanical_findings.some((f) => f.rule === "ACA-36" && /TBD/.test(f.message)));
+    assert.ok(res.json.mechanical_findings.some((f) => f.rule === "ACA-32" && /tab:missing/.test(f.message)));
+    assert.ok(!res.json.mechanical_findings.some((f) => /sec:intro/.test(f.message)), "Cross-file \\label/\\ref must resolve");
+
+    const led = runGuard(["ledger", path.join(dir, "main.tex")]);
+    assert.equal(led.status, 0);
+    assert.equal(led.json.files_scanned, 5);
+    assert.equal(led.json.open_placeholders.length, 1);
+    assert.ok(led.json.sections.some((s) => s.title === "Pendahuluan"));
+    assert.ok(led.json.sections.some((s) => s.title === "Detail"));
+  });
+});
+
+test("Fase 29: missing, out-of-root, and macro includes are flagged; comments, cycles, \\verb, \\newcommand, \\IfFileExists, subfiles, and system inputs are safe", () => {
+  withTempDir((dir) => {
+    const proj = path.join(dir, "proj");
+    fs.mkdirSync(path.join(proj, "chapters"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "outside.tex"), "rahasia [DATA-99]\n", "utf8");
+    const main = path.join(proj, "main.tex");
+
+    // 1. Missing, out-of-root, and macro includes must fail --final (even with --ignore-rule ACA-36)
+    fs.writeFileSync(
+      main,
+      [
+        "\\documentclass{book}",
+        "\\begin{document}",
+        "\\input{hilang}",
+        "\\input{../outside}",
+        "\\input{\\chapdir/bab1}",
+        "\\end{document}",
+      ].join("\n"),
+      "utf8"
+    );
+    const bad = runGuard(["check", main, "--final", "--ignore-rule", "ACA-36"]);
+    assert.equal(bad.status, 1);
+    assert.equal(bad.json.files_scanned, 1);
+    assert.equal(bad.json.errors_count, 2);
+    assert.equal(bad.json.warnings_count, 1);
+    assert.equal(bad.json.open_placeholders_count, 0, "Out-of-root file must never be read");
+
+    // 2. Cycles, system inputs, comments, \verb, \texttt, \newcommand, \IfFileExists, and quoted/case paths stay clean
+    fs.writeFileSync(path.join(proj, "chapters", "a.tex"), "\\input{main}\nTeks bersih tanpa masalah.\n", "utf8");
+    fs.writeFileSync(
+      main,
+      [
+        "\\documentclass{book}",
+        "\\newcommand{\\includefig}[1]{\\input{figs/#1}}",
+        "\\input{glyphtounicode}",
+        "\\input{t1enc.def}",
+        "\\IfFileExists{local-override.tex}{\\input{local-override.tex}}{}",
+        "% \\input{hilang}",
+        "\\begin{document}",
+        "Contoh kode \\verb|\\input{bukanfile}| dan \\texttt{\\input{bukanfile2}}.",
+        '\\input{"chapters/a"}',
+        "\\input{chapters/a.tex}",
+        "\\end{document}",
+      ].join("\n"),
+      "utf8"
+    );
+    const ok = runGuard(["check", main, "--final"]);
+    assert.equal(ok.status, 0, `Unexpected findings: ${JSON.stringify(ok.json?.mechanical_findings)}`);
+    assert.equal(ok.json.files_scanned, 2, "Duplicate references to chapters/a must deduplicate cleanly");
+
+    // 3. Standalone subfiles chapter uses warning (not error) for root-relative unresolved includes
+    const subChapter = path.join(proj, "chapters", "bab-sub.tex");
+    fs.writeFileSync(
+      subChapter,
+      "\\documentclass[../main.tex]{subfiles}\n\\begin{document}\n\\input{chapters/not-here}\n\\end{document}\n",
+      "utf8"
+    );
+    const subRes = runGuard(["check", subChapter]);
+    assert.equal(subRes.json.errors_count, 0);
+    assert.equal(subRes.json.warnings_count, 1);
+
+    // 4. Symlink directory loop inside project must not hang or duplicate files
+    const loopLink = path.join(proj, "chapters", "loop");
+    let linkCreated = false;
+    try {
+      fs.symlinkSync(proj, loopLink, process.platform === "win32" ? "junction" : "dir");
+      linkCreated = true;
+    } catch {
+      linkCreated = false;
+    }
+    if (linkCreated) {
+      fs.writeFileSync(
+        path.join(proj, "chapters", "a.tex"),
+        "\\input{chapters/loop/chapters/a}\nTeks bersih dengan symlink.\n",
+        "utf8"
+      );
+      const loopRes = runGuard(["check", main, "--final"]);
+      assert.equal(loopRes.status, 0, `Symlink loop inside root must terminate cleanly: ${loopRes.stdout}`);
+      assert.equal(loopRes.json.files_scanned, 2);
+    }
+  });
+});
+

@@ -2059,19 +2059,249 @@ function scanText(text, relName, ext, options = {}) {
   };
 }
 
+const MAX_TEX_INCLUDES = 500;
+const TEX_INCLUDE_RE =
+  /\\(input|include|subfile)\s*\{([^{}]*)\}|\\(import|subimport)\*?\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g;
+const TEX_SYSTEM_INPUTS = new Set([
+  "glyphtounicode",
+  "glyphtounicode.tex",
+  "pdfgentounicode",
+  "pdfgentounicode.tex",
+  "ix-utf8enc.dfu",
+]);
+const TEX_SYSTEM_EXTS = new Set([".def", ".dfu", ".clo", ".cfg", ".fd", ".sty", ".cls"]);
+const TEX_MACRO_DEF_LINE_RE =
+  /^\s*\\(?:(?:re|provide)?newcommand\*?|def|edef|gdef|xdef|Declare[A-Za-z]+)\b/;
+
+function safeRealpath(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
+function canonicalPathKey(p) {
+  const real = safeRealpath(p) || path.resolve(p);
+  return process.platform === "win32" ? real.toLowerCase() : real;
+}
+
+function safeIsFile(p) {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isInsideDir(rootReal, candidate) {
+  const candReal = safeRealpath(candidate);
+  if (!rootReal || !candReal) return false;
+  const normRoot = process.platform === "win32" ? rootReal.toLowerCase() : rootReal;
+  const normCand = process.platform === "win32" ? candReal.toLowerCase() : candReal;
+  const rel = path.relative(normRoot, normCand);
+  return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function stripTexVerbSpans(str) {
+  let out = "";
+  let cursor = 0;
+  const re = /\\(?:verb\*?|lstinline(?:\[[^\]]*\])?)/g;
+  let m;
+  while ((m = re.exec(str)) !== null) {
+    if (m.index < cursor) continue;
+    const delimIdx = m.index + m[0].length;
+    const delim = str[delimIdx];
+    if (!delim || /[a-zA-Z\s]/.test(delim)) continue;
+    if (m[0].startsWith("\\lstinline") && delim === "{") continue;
+    const endIdx = str.indexOf(delim, delimIdx + 1);
+    if (endIdx === -1) continue;
+    out += str.slice(cursor, m.index) + " ";
+    cursor = endIdx + 1;
+    re.lastIndex = cursor;
+  }
+  return out + str.slice(cursor);
+}
+
+function stripTexInlineCodeForIncludes(line) {
+  let out = stripTexVerbSpans(String(line || ""));
+  out = stripTexCommandWithGroups(out, /\\(?:texttt|lstinline|code)\b/g, 1);
+  return out;
+}
+
+function inspectTexDocClass(fp) {
+  let text = "";
+  try {
+    text = fs.readFileSync(fp, "utf8");
+  } catch {
+    return { hasDocClass: false, isSubfileClass: false };
+  }
+  const lines = getActiveLines(text, true);
+  let hasDocClass = false;
+  let isSubfileClass = false;
+  for (const l of lines) {
+    const dm = (l || "").match(/\\documentclass(?:\[[^\]]*\])?\{([^}]+)\}/);
+    if (dm) {
+      hasDocClass = true;
+      if (dm[1].trim() === "subfiles") isSubfileClass = true;
+      break;
+    }
+  }
+  return { hasDocClass, isSubfileClass };
+}
+
+// Recursively follow \input / \include / \subfile / \import / \subimport with canonical cycle & root confinement guards.
+function expandTexIncludes(files, root, options = {}) {
+  const maxIncludes = options.maxIncludes || MAX_TEX_INCLUDES;
+  const rootReal = safeRealpath(root) || path.resolve(root);
+  const findings = [];
+  const seenKeys = new Set();
+  const seenFiles = [];
+  for (const fp of files) {
+    const key = canonicalPathKey(fp);
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      seenFiles.push(fp);
+    }
+  }
+
+  const visitedKeys = new Set();
+  const isTexFile = (fp) => path.extname(fp).toLowerCase() === ".tex";
+  const mainKeys = new Set();
+  for (const fp of seenFiles) {
+    if (!isTexFile(fp)) continue;
+    const { hasDocClass, isSubfileClass } = inspectTexDocClass(fp);
+    if (hasDocClass && !isSubfileClass) {
+      mainKeys.add(canonicalPathKey(fp));
+    }
+  }
+
+  // Main documents go first: LaTeX resolves child paths against the main file's directory.
+  const texEntries = seenFiles.filter((fp) => isTexFile(fp));
+  const ordered = [
+    ...texEntries.filter((fp) => mainKeys.has(canonicalPathKey(fp))),
+    ...texEntries.filter((fp) => !mainKeys.has(canonicalPathKey(fp))),
+  ];
+  const queue = ordered.map((fp) => {
+    const key = canonicalPathKey(fp);
+    return {
+      fp,
+      key,
+      base: path.dirname(fp),
+      strict: mainKeys.has(key),
+    };
+  });
+
+  let includeLimitWarned = false;
+  let hasUnresolvedIncludes = false;
+
+  for (let q = 0; q < queue.length; q++) {
+    const { fp, key, base, strict } = queue[q];
+    if (visitedKeys.has(key)) continue;
+    visitedKeys.add(key);
+
+    let text;
+    try {
+      text = fs.readFileSync(fp, "utf8");
+    } catch {
+      continue;
+    }
+    const lines = getActiveLines(text, true);
+    const relSource = path.relative(root, fp) || path.basename(fp);
+
+    lines.forEach((rawLine, i) => {
+      if (!rawLine || TEX_MACRO_DEF_LINE_RE.test(rawLine)) return;
+      const cleanLine = stripTexInlineCodeForIncludes(rawLine);
+      if (!/\\(?:input|include|subfile|import|subimport)\b/.test(cleanLine)) return;
+
+      const ifExistsNames = new Set();
+      for (const im of cleanLine.matchAll(/\\IfFileExists\s*\{([^{}]*)\}/g)) {
+        const guarded = im[1].trim().replace(/^"(.*)"$/, "$1").trim();
+        if (guarded) {
+          ifExistsNames.add(guarded);
+          ifExistsNames.add(guarded.replace(/\.tex$/i, ""));
+        }
+      }
+
+      for (const m of cleanLine.matchAll(TEX_INCLUDE_RE)) {
+        const rawDir = m[4] ? m[4].trim().replace(/^"(.*)"$/, "$1").trim() : "";
+        const rawArg = (m[1] ? m[2] : m[5]).trim().replace(/^"(.*)"$/, "$1").trim();
+        const name = m[1]
+          ? rawArg
+          : rawDir
+            ? `${rawDir.replace(/\/+$/, "")}/${rawArg.replace(/^\/+/, "")}`
+            : rawArg;
+        if (!name) continue;
+
+        const report = (severity, message) => {
+          hasUnresolvedIncludes = true;
+          findings.push({ file: relSource, line: i + 1, rule: "ACA-36", severity, message });
+        };
+
+        if (/[\\#]/.test(name)) {
+          report("warning", `Cannot resolve macro-based include "${name}"; scan that file separately.`);
+          continue;
+        }
+
+        const lowerName = name.toLowerCase();
+        const ext = path.extname(lowerName);
+        if (TEX_SYSTEM_INPUTS.has(lowerName) || TEX_SYSTEM_EXTS.has(ext)) continue;
+
+        const names = ext === ".tex" ? [name] : [`${name}.tex`, name];
+        const dirs = m[3] === "subimport" ? [path.dirname(fp)] : [base, path.dirname(fp)];
+        const hit = dirs
+          .flatMap((d) => names.map((n) => path.resolve(d, n)))
+          .find((c) => safeIsFile(c));
+
+        if (!hit) {
+          if (ifExistsNames.has(name) || ifExistsNames.has(name.replace(/\.tex$/i, ""))) {
+            continue;
+          }
+          report(strict ? "error" : "warning", `Included file "${name}" not found; its content was NOT checked.`);
+        } else if (!isInsideDir(rootReal, hit)) {
+          report("error", `Included file "${name}" is outside the scan root and was NOT checked.`);
+        } else if (isTexFile(hit)) {
+          const hitKey = canonicalPathKey(hit);
+          if (!seenKeys.has(hitKey)) {
+            if (seenFiles.length >= maxIncludes) {
+              if (!includeLimitWarned) {
+                includeLimitWarned = true;
+                report(
+                  "warning",
+                  `Exceeded maximum LaTeX include limit (${maxIncludes}); remaining included files were NOT checked.`
+                );
+              }
+              continue;
+            }
+            seenKeys.add(hitKey);
+            seenFiles.push(hit);
+          }
+          if (!visitedKeys.has(hitKey)) {
+            queue.push({ fp: hit, key: hitKey, base, strict });
+          }
+        }
+      }
+    });
+  }
+
+  return { files: seenFiles.sort(), findings, hasUnresolvedIncludes };
+}
+
 function scanTarget(targetPath, options = {}) {
-  const files = collectFiles(targetPath);
+  const collected = collectFiles(targetPath);
   const abs = path.resolve(targetPath);
   const isDirectoryTarget = fs.statSync(abs).isDirectory();
   const root = isDirectoryTarget ? abs : path.dirname(abs);
+  const { files, findings: includeFindings, hasUnresolvedIncludes } = expandTexIncludes(collected, root, options);
   const aggregate = {
     root,
     isDirectoryTarget,
     filesCount: files.length,
     texFilesCount: 0,
     hasDocumentClass: false,
+    hasUnresolvedIncludes,
     placeholders: [],
-    findings: [],
+    findings: [...includeFindings],
     labels: new Set(),
     labelDefs: [],
     refs: [],
@@ -2271,7 +2501,10 @@ function runBibtexParityAndMetrics(agg, options = {}) {
     }
 
     const isStandaloneSingleTex =
-      !agg.isDirectoryTarget && agg.hasDocumentClass && countSiblingTexFiles(agg.root) === 1;
+      !agg.isDirectoryTarget &&
+      agg.hasDocumentClass &&
+      !agg.hasUnresolvedIncludes &&
+      countSiblingTexFiles(agg.root) === 1;
     const shouldCheckUnused =
       agg.texFilesCount > 0 &&
       !agg.hasNociteStar &&
@@ -2899,6 +3132,7 @@ module.exports = {
   collectFiles,
   convertDocxXmlToText,
   countWords,
+  expandTexIncludes,
   extractAbstracts,
   extractDocxText,
   parseBibContent,
