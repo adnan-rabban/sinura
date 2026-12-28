@@ -2,6 +2,13 @@
 
 All notable changes to `sinura` are documented in this file.
 
+## [1.4.2] - 2026-12-28
+
+### Fixed
+- **Recursive LaTeX include scanning (`manuscript-guard.cjs`):** `check main.tex` and `ledger main.tex` now recursively follow `\input`, `\include`, `\subfile`, `\import`, and `\subimport` so multi-file Overleaf/thesis projects cannot return a false `PASS` when child chapters contain placeholders, `TBD`, or orphan `\ref{}` targets. Reports missing, out-of-root, and macro-based includes under `ACA-36` (`--final`-protected), uses canonical `realpath` deduplication to prevent Windows case duplication and symlink-loop DoS (capped at 500 includes), and avoids false positives on comments, `\verb`/`\lstinline`/`\texttt`, macro definitions, `\IfFileExists` guards, standalone `subfiles`, and TeX system inputs.
+- **Native `.docx` footnotes, endnotes, headers, footers & text boxes (`manuscript-guard.cjs`):** Refactored `.docx` extraction into single-pass `extractDocxParts` with a shared 30 MB cumulative XML inflation budget (up to 64 side parts) to scan `word/footnotes.xml`, `word/endnotes.xml`, and `word/_rels/document.xml.rels` headers/footers (`file.docx#footnotes`, `#header1`, etc.) in both `check` and `ledger` while stripping Word separator notes, blocking `../` rel targets, and skipping false `ACA-33` short-abstract and `ACA-34` cross-footnote opener warnings. Also fixed `extractParagraphInfo` text-box (`<w:txbxContent>`) paragraph boundaries so text inside Word text boxes is no longer glued to surrounding paragraph text.
+- **Security & documentation sync (`SECURITY.md`, `README.md`):** Documented cumulative `.docx` XML budget across side parts, LaTeX include root confinement and cycle guards, and updated offline verification notes for multi-file `.tex` and `.docx` side parts/text boxes.
+
 ## [1.4.1] - 2026-12-27
 
 ### Security & Hardening
