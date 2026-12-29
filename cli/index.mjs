@@ -46,7 +46,8 @@ function printHelp(themeMode) {
       `                         Options: --final --fail-on-placeholders --json --pretty`,
       `                                  --abstract-min <N> --abstract-max <N> --lang id|en`,
       `                                  --venue thesis|journal --check-unused-bib --ref-year <YYYY>`,
-      `                                  --prose-lint --ignore-rule <ACA-XX,...>`,
+      `                                  --prose-lint --blind-check --report <file.md>`,
+      `                                  --ignore-rule <ACA-XX,...>`,
       `${palette.accent("ledger <path>")}            Extract headings, equation labels & open placeholders`,
       `${palette.accent("self-test")}                Run built-in manuscript-guard unit tests`,
       `${palette.accent("verify-bib <bib|ris|--doi>")}  Opt-in online .bib/.ris/DOI check (Crossref/DataCite/OpenAlex/Europe PMC)`,
@@ -471,6 +472,9 @@ function renderPrettyCheckReport(result, palette) {
     lines.push(
       `${sym.done}  Ignored rules  ${palette.muted(`${result.ignored_rules.join(", ")} (${result.ignored_findings_count ?? 0} suppressed)`)}`
     );
+  }
+  if (result.report_written) {
+    lines.push(`${sym.ok}  Report         ${palette.fg(result.report_written)}`);
   }
 
   if (Array.isArray(result.abstracts) && result.abstracts.length > 0) {

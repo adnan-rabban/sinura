@@ -11,6 +11,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
 const { checkDocxCoreMetadata, parseDocxCoreMetadata, scanBlindHygiene } = require("./blind-check.cjs");
+const {
+  computeFileStats,
+  formatMarkdownAuditReport,
+  mergeManuscriptStats,
+  writeMarkdownReportSafe,
+} = require("./report-writer.cjs");
 
 const IGNORE_DIRS = new Set([
   ".git",
@@ -2081,6 +2087,8 @@ function scanText(text, relName, ext, options = {}) {
     hasDocumentClass: false,
     sections: [],
     eqLabels: [],
+    footnoteRefs: [],
+    footnoteDefs: [],
   };
 
   let inRefList = false;
@@ -2213,12 +2221,41 @@ function scanText(text, relName, ext, options = {}) {
     });
   }
 
+  if (!isTex && !options.isDocx) {
+    const fnDefRe = /^\s{0,3}\[\^([^\s\[\]]+)\]:(?:\s+(.*)|\s*)$/;
+    const fnRefRe = /\[\^([^\s\[\]]+)\]/g;
+    for (let i = 0; i < activeLines.length; i++) {
+      const activeLine = activeLines[i];
+      if (!activeLine || !activeLine.includes("[^")) continue;
+      const lineNo = i + 1;
+      const defMatch = activeLine.match(fnDefRe);
+      let scanSegment = activeLine;
+      if (defMatch) {
+        state.footnoteDefs.push({ id: defMatch[1], file: relName, line: lineNo });
+        scanSegment = defMatch[2] || "";
+      }
+      if (!scanSegment || !scanSegment.includes("[^")) continue;
+      const sanitized = scanSegment
+        .replace(/`[^`]*`/g, " ")
+        .replace(/\\\[\^/g, "  ")
+        .replace(/\]\([^)]*\)/g, "]()");
+      fnRefRe.lastIndex = 0;
+      let fm;
+      while ((fm = fnRefRe.exec(sanitized)) !== null) {
+        const nextCh = sanitized[fm.index + fm[0].length];
+        if (nextCh === "(") continue;
+        state.footnoteRefs.push({ id: fm[1], file: relName, line: lineNo });
+      }
+    }
+  }
+
   const abstracts = options.skipAbstracts
     ? []
     : scanAbstracts(text, isTex, activeLines, relName, state.findings, options);
 
   return {
     ...state,
+    activeLines,
     abstracts,
     abstractInfo: abstracts[0] || null,
   };
@@ -2461,6 +2498,7 @@ function scanTarget(targetPath, options = {}) {
   const aggregate = {
     root,
     isDirectoryTarget,
+    scannedFiles: files,
     filesCount: files.length,
     texFilesCount: 0,
     hasDocumentClass: false,
@@ -2475,19 +2513,26 @@ function scanTarget(targetPath, options = {}) {
     bibRefs: [],
     refLines: [],
     proseCites: [],
+    footnoteRefs: [],
+    footnoteDefs: [],
     finalProtected: new WeakSet(),
     hasNociteStar: false,
     sections: [],
     eqLabels: [],
     abstracts: [],
+    manuscriptStats: null,
   };
+
+  const fileStatsList = [];
+  const sideNotesStatsList = [];
 
   for (const fp of files) {
     const rel = path.relative(root, fp) || path.basename(fp);
     const ext = path.extname(fp).toLowerCase();
+    const isDocx = ext === ".docx";
     if (ext === ".tex") aggregate.texFilesCount += 1;
     const { bodyText, sideParts, coreMeta } = readManuscriptParts(fp, ext);
-    const res = scanText(bodyText, rel, ext === ".docx" ? ".md" : ext, options);
+    const res = scanText(bodyText, rel, isDocx ? ".md" : ext, isDocx ? { ...options, isDocx: true } : options);
     aggregate.placeholders.push(...res.placeholders);
     aggregate.findings.push(...res.findings);
     for (const l of res.labels) aggregate.labels.add(l);
@@ -2498,25 +2543,35 @@ function scanTarget(targetPath, options = {}) {
     aggregate.bibRefs.push(...res.bibRefs);
     aggregate.refLines.push(...res.refLines);
     aggregate.proseCites.push(...res.proseCites);
+    aggregate.footnoteRefs.push(...res.footnoteRefs);
+    aggregate.footnoteDefs.push(...res.footnoteDefs);
     if (res.hasNociteStar) aggregate.hasNociteStar = true;
     if (res.hasDocumentClass) aggregate.hasDocumentClass = true;
     aggregate.sections.push(...res.sections);
     aggregate.eqLabels.push(...res.eqLabels);
     aggregate.abstracts.push(...res.abstracts);
+    fileStatsList.push(computeFileStats(res.activeLines, ext === ".tex", rel, PATTERNS.REFERENCE_HEADING));
 
     if (options.blindCheck && coreMeta) {
       checkDocxCoreMetadata(coreMeta, rel, aggregate.findings);
     }
 
     if (sideParts.length > 0) {
-      const sideOpts = { ...options, skipAbstracts: true, proseLint: false };
+      const sideOpts = { ...options, skipAbstracts: true, proseLint: false, isDocx: true };
       for (const part of sideParts) {
         const side = scanText(part.text, `${rel}#${part.name}`, ".md", sideOpts);
         aggregate.placeholders.push(...side.placeholders);
         aggregate.findings.push(...side.findings);
+        if (/^(?:footnotes|endnotes)$/i.test(part.name)) {
+          sideNotesStatsList.push(
+            computeFileStats(side.activeLines, false, `${rel}#${part.name}`, PATTERNS.REFERENCE_HEADING)
+          );
+        }
       }
     }
   }
+
+  aggregate.manuscriptStats = mergeManuscriptStats(fileStatsList, sideNotesStatsList);
 
   return aggregate;
 }
@@ -2750,6 +2805,53 @@ function normalizeIgnoreRules(rawRules) {
   return out;
 }
 
+function checkMarkdownFootnoteParity(agg) {
+  const defMap = new Map();
+  for (const d of agg.footnoteDefs) {
+    const key = d.id.toLowerCase();
+    if (defMap.has(key)) {
+      const first = defMap.get(key);
+      agg.findings.push({
+        file: d.file,
+        line: d.line,
+        rule: "ACA-33",
+        severity: "warning",
+        message: `Duplicate Markdown footnote definition "[^${d.id}]:": already defined at ${first.file}:${first.line}.`,
+      });
+    } else {
+      defMap.set(key, d);
+    }
+  }
+
+  const refKeys = new Set();
+  for (const r of agg.footnoteRefs) {
+    const key = r.id.toLowerCase();
+    refKeys.add(key);
+    if (!defMap.has(key)) {
+      agg.findings.push({
+        file: r.file,
+        line: r.line,
+        rule: "ACA-33",
+        severity: "warning",
+        message: `Orphan Markdown footnote reference "[^${r.id}]": matching "[^${r.id}]:" definition not found.`,
+      });
+    }
+  }
+
+  for (const d of agg.footnoteDefs) {
+    const key = d.id.toLowerCase();
+    if (!refKeys.has(key)) {
+      agg.findings.push({
+        file: d.file,
+        line: d.line,
+        rule: "ACA-33",
+        severity: "warning",
+        message: `Unused Markdown footnote definition "[^${d.id}]:" is never referenced in prose.`,
+      });
+    }
+  }
+}
+
 function runCheck(targetPath, options = {}) {
   const ignoredSet = normalizeIgnoreRules(options.ignoreRules);
   const agg = scanTarget(targetPath, options);
@@ -2784,6 +2886,7 @@ function runCheck(targetPath, options = {}) {
 
   const referenceMetrics = runBibtexParityAndMetrics(agg, options);
   checkReferenceParity(agg, options);
+  checkMarkdownFootnoteParity(agg);
 
   let ignoredCount = 0;
   const activeFindings =
@@ -2825,6 +2928,15 @@ function runCheck(targetPath, options = {}) {
   if (referenceMetrics) {
     out.reference_metrics = referenceMetrics;
   }
+  if (options.reportPath) {
+    const mdReport = formatMarkdownAuditReport(out, agg.manuscriptStats);
+    const written = writeMarkdownReportSafe(options.reportPath, mdReport, {
+      cwd: options.cwd || process.cwd(),
+      targetRoot: agg.root,
+      scannedFiles: agg.scannedFiles,
+    });
+    out.report_written = written;
+  }
   return out;
 }
 
@@ -2835,6 +2947,7 @@ function runLedger(targetPath) {
     tool: "sinura/manuscript-guard",
     version: "1.4.2",
     files_scanned: agg.filesCount,
+    manuscript_stats: agg.manuscriptStats,
     sections: agg.sections,
     equation_labels: agg.eqLabels,
     open_placeholders: agg.placeholders,
@@ -3158,6 +3271,7 @@ function parseCheckArgs(rest) {
   let checkUnusedBib = false;
   let proseLint = false;
   let blindCheck = false;
+  let reportPath = null;
   let referenceYear = null;
   const ignoreRulesRaw = [];
 
@@ -3239,6 +3353,10 @@ function parseCheckArgs(rest) {
       const { val, nextIdx } = takeValue(i, flag, inlineVal);
       ignoreRulesRaw.push(val);
       i = nextIdx;
+    } else if (flag === "--report") {
+      const { val, nextIdx } = takeValue(i, flag, inlineVal);
+      reportPath = val;
+      i = nextIdx;
     } else if (raw.startsWith("-")) {
       throw new Error(`Unknown option: ${raw}`);
     } else if (!target) {
@@ -3253,7 +3371,7 @@ function parseCheckArgs(rest) {
   }
   if (!target) {
     throw new Error(
-      "Missing target path. Usage: check <file_or_dir> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] [--ignore-rule ACA-XX,...]"
+      "Missing target path. Usage: check <file_or_dir> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] [--blind-check] [--report <file.md>] [--ignore-rule ACA-XX,...]"
     );
   }
 
@@ -3261,6 +3379,7 @@ function parseCheckArgs(rest) {
   const options = { abstractMin, abstractMax, lang, venue, checkUnusedBib, proseLint, blindCheck };
   if (final) options.final = true;
   if (referenceYear !== null) options.referenceYear = referenceYear;
+  if (reportPath !== null) options.reportPath = reportPath;
   if (ignoreRules.length > 0) options.ignoreRules = ignoreRules;
 
   return {
@@ -3277,7 +3396,7 @@ function main() {
 
   if (!cmd || cmd === "--help" || cmd === "-h") {
     console.log(
-      "Usage: node manuscript-guard.cjs <check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] [--ignore-rule ACA-XX,...] | ledger <path> | self-test>"
+      "Usage: node manuscript-guard.cjs <check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] [--blind-check] [--report <file.md>] [--ignore-rule ACA-XX,...] | ledger <path> | self-test>"
     );
     process.exit(0);
   }

@@ -2104,3 +2104,176 @@ test("Fase 34: --blind-check stays clean on properly anonymized LaTeX, Markdown,
   });
 });
 
+test("Fase 35: ledger exposes deterministic manuscript_stats across Markdown, LaTeX, and .docx while excluding References and running headers", () => {
+  withTempDir((dir) => {
+    const mdFp = path.join(dir, "paper.md");
+    fs.writeFileSync(
+      mdFp,
+      [
+        "# Bab I Pendahuluan",
+        "",
+        "Satu dua tiga empat lima.",
+        "",
+        "## Bab II Metode",
+        "",
+        "Enam tujuh [tautan](https://example.org/ignored-url) delapan.",
+        "",
+        "## Daftar Pustaka",
+        "",
+        "Putra, A. (2024). Judul Referensi Tidak Masuk Body.",
+      ].join("\n"),
+      "utf8"
+    );
+
+    const ledMd = runGuard(["ledger", mdFp]);
+    assert.equal(ledMd.status, 0);
+    const ms = ledMd.json.manuscript_stats;
+    assert.ok(ms, "ledger must expose manuscript_stats");
+    assert.ok(ms.total_words > ms.body_words_excl_refs, "body_words_excl_refs must exclude Daftar Pustaka");
+    assert.ok(ms.chars_with_spaces > ms.chars_without_spaces);
+    assert.equal(ms.sections.length, 3);
+    assert.equal(ms.sections[0].heading, "Bab I Pendahuluan");
+    assert.equal(ms.sections[0].words, 5);
+    assert.equal(ms.sections[1].heading, "Bab II Metode");
+    assert.equal(ms.sections[1].words, 4, "Markdown URL destination must not inflate word count");
+
+    // LaTeX strips preamble and macros cleanly
+    const texFp = path.join(dir, "thesis.tex");
+    fs.writeFileSync(
+      texFp,
+      [
+        "\\documentclass{article}",
+        "\\usepackage{booktabs}",
+        "\\begin{document}",
+        "\\section{Introduction}",
+        "Alpha \\textbf{beta} gamma \\cite{key2024}.",
+        "\\begin{thebibliography}{9}",
+        "\\bibitem{key2024} Ref word one two three.",
+        "\\end{thebibliography}",
+        "\\end{document}",
+      ].join("\n"),
+      "utf8"
+    );
+    const ledTex = runGuard(["ledger", texFp]);
+    assert.equal(ledTex.status, 0);
+    assert.equal(ledTex.json.manuscript_stats.sections[0].heading, "Introduction");
+    assert.equal(ledTex.json.manuscript_stats.sections[0].words, 3, "LaTeX preamble, \\cite, and macros must not inflate section word count");
+    assert.ok(ledTex.json.manuscript_stats.total_words > ledTex.json.manuscript_stats.body_words_excl_refs);
+  });
+});
+
+test("Fase 35: Markdown [^id] footnote parity flags orphan refs, unused defs, and duplicate defs while resolving cross-file and ignoring code/escapes", () => {
+  withTempDir((dir) => {
+    // 1. Multi-file positive + cross-file resolution
+    fs.writeFileSync(
+      path.join(dir, "ch1.md"),
+      [
+        "Klaim ini memiliki catatan[^1] dan yatim[^missing].",
+        "Teks kode `[^code]` serta escape \\[\\^esc\\] bukan catatan kaki.",
+        "",
+        "```markdown",
+        "[^fenced]",
+        "```",
+      ].join("\n"),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(dir, "ch2.md"),
+      [
+        "[^1]: Catatan valid lintas file yang merujuk[^2].",
+        "[^2]: Catatan bersarang valid.",
+        "[^unused]: Definisi tidak pernah dipakai.",
+      ].join("\n"),
+      "utf8"
+    );
+
+    const res = runGuard(["check", dir]);
+    const fnFindings = res.json.mechanical_findings.filter((f) => f.rule === "ACA-33" && /footnote/i.test(f.message));
+    assert.equal(fnFindings.length, 2, `Expected orphan + unused footnote findings; got ${JSON.stringify(fnFindings)}`);
+    assert.ok(fnFindings.some((f) => /Orphan Markdown footnote reference "\[\^missing\]"/.test(f.message)));
+    assert.ok(fnFindings.some((f) => /Unused Markdown footnote definition "\[\^unused\]:"/.test(f.message)));
+
+    // 2. Clean matched footnotes + inline reference followed by colon pass with 0 findings
+    const cleanFp = path.join(dir, "clean-fn.md");
+    fs.writeFileSync(
+      cleanFp,
+      [
+        "Seperti dijelaskan berikut[^fn-a]: hasil tetap konsisten.",
+        "",
+        "[^fn-a]: Rincian metode pengujian.",
+      ].join("\n"),
+      "utf8"
+    );
+    const cleanRes = runGuard(["check", cleanFp, "--strict"]);
+    assert.equal(cleanRes.status, 0, `Unexpected findings: ${JSON.stringify(cleanRes.json?.mechanical_findings)}`);
+  });
+});
+
+test("Fase 35: --report writes portable Markdown audit report and blocks symlink escapes, non-md extensions, and overwriting scanned files", () => {
+  withTempDir((dir) => {
+    const work = path.join(dir, "work");
+    const outside = path.join(dir, "outside");
+    fs.mkdirSync(work, { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+
+    const draftFp = path.join(work, "draft.md");
+    fs.writeFileSync(
+      draftFp,
+      [
+        "# Bab I Pendahuluan",
+        "",
+        "Metode revolusioner diuji dengan [DATA-01: akurasi] dan TBD.",
+      ].join("\n"),
+      "utf8"
+    );
+
+    // 1. Valid report export
+    const reportFp = path.join(work, "audit-report.md");
+    const okRes = runGuard(["check", draftFp, "--report", reportFp]);
+    assert.equal(okRes.status, 0);
+    assert.equal(okRes.json.report_written, reportFp);
+    const md = fs.readFileSync(reportFp, "utf8");
+    assert.match(md, /# sinura Manuscript Audit Report/);
+    assert.match(md, /## Manuscript Stats/);
+    assert.match(md, /## Findings/);
+    assert.match(md, /ACA-24/);
+    assert.match(md, /ACA-36/);
+    assert.match(md, /- \[ \] `draft\.md:3` — `\[DATA-01: akurasi\]`/);
+
+    // 2. Reject overwriting scanned manuscript file
+    const overwriteRes = runGuard(["check", draftFp, "--report", draftFp]);
+    assert.equal(overwriteRes.status, 1);
+    assert.match(overwriteRes.stderr, /Refusing to overwrite scanned manuscript file/);
+
+    // 3. Reject non-markdown extension
+    const badExtRes = runGuard(["check", draftFp, "--report", path.join(work, "report.tex")]);
+    assert.equal(badExtRes.status, 1);
+    assert.match(badExtRes.stderr, /must end with \.md or \.markdown/);
+
+    // 4. Reject symlinked parent directory escape
+    const linkDir = path.join(work, "escape-link");
+    let linked = false;
+    try {
+      fs.symlinkSync(outside, linkDir, process.platform === "win32" ? "junction" : "dir");
+      linked = true;
+    } catch {
+      linked = false;
+    }
+    if (linked) {
+      const symRes = runGuard(["check", draftFp, "--report", path.join(linkDir, "pwn.md")]);
+      assert.equal(symRes.status, 1);
+      assert.match(symRes.stderr, /symbolic link/i);
+      assert.equal(fs.existsSync(path.join(outside, "pwn.md")), false);
+    }
+
+    // 5. Reject relative path escape (../outside/escape.md)
+    const relEscape = spawnSync(
+      process.execPath,
+      [GUARD_PATH, "check", draftFp, "--report", "../outside/escape.md"],
+      { cwd: work, encoding: "utf8" }
+    );
+    assert.equal(relEscape.status, 1);
+    assert.match(relEscape.stderr, /outside allowed directory/i);
+    assert.equal(fs.existsSync(path.join(outside, "escape.md")), false);
+  });
+});

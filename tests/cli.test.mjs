@@ -540,3 +540,17 @@ test("Fase 33: CLI verify-bib supports --doi single-DOI validation, --allow-retr
   assert.match(rConflict.stderr, /Cannot combine --doi with a file path/);
 });
 
+test("Fase 35: CLI check forwards --blind-check and --report cleanly in --pretty and --json modes", () => {
+  withTempDir((tmpRoot) => {
+    const draftFp = path.join(tmpRoot, "paper.md");
+    const reportFp = path.join(tmpRoot, "audit.md");
+    fs.writeFileSync(draftFp, "# Intro\n\nContact author@uni.edu [DATA-01].\n", "utf8");
+
+    const rPretty = runCli(["check", draftFp, "--blind-check", "--report", reportFp, "--pretty"]);
+    assert.equal(rPretty.status, 0);
+    assert.match(rPretty.stdout, /ACA-35/);
+    assert.match(rPretty.stdout, /Report/);
+    assert.ok(fs.existsSync(reportFp));
+    assert.match(fs.readFileSync(reportFp, "utf8"), /# sinura Manuscript Audit Report/);
+  });
+});
