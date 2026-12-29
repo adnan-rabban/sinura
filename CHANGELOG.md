@@ -2,6 +2,14 @@
 
 All notable changes to `sinura` are documented in this file.
 
+## [1.5.1] - 2026-12-29
+
+### Fixed
+- **Non-destructive `--report` overwrite protection & Markdown HTML escaping (`report-writer.cjs`):** Verified the first 64 bytes (BOM-tolerant) of any existing target file before writing and refused overwriting any `.md` file that does not begin with `# sinura Manuscript Audit Report`, preventing accidental data loss on unrelated user notes while still permitting refreshes of previous `sinura` reports. Escaped `<` / `>` in prose table cells (e.g., headings with `<think>` or findings mentioning `<Company>`/`<dc:creator>`) while introducing `formatMdCodeSpan()` so backticked paths, rules, and placeholders keep literal `<`/`>` intact.
+- **Expanded `--blind-check` identity & ML URL coverage (`blind-check.cjs`, `manuscript-guard.cjs`, `report-writer.cjs`, `cli/index.mjs`):** Added non-echoing `ACA-35` checks for YAML front matter (`.md`/`.qmd`, handling comments, boolean sub-keys, and anonymous lists without false positives), LaTeX `hyperref` `pdfauthor` (including nested braces via `readBraceGroup`), opt-in `.docx` tracked-change/comment `w:author` attributes plus `docProps/app.xml` (`<Company>`, `<Manager>`) under the shared 30 MB cumulative XML budget, path-aware `huggingface.co` URLs (`<owner>/<model>`, `datasets|spaces/<owner>/<repo>`, exempting static routes and 2-segment public benchmarks), and `*.github.io` project/homepage URLs. Surfaced heuristic `blind_check_note` across JSON, `--report` Markdown, and CLI `--pretty` output.
+- **Crossref withdrawals, expressions of concern & co-author provenance (`verify-bib.cjs`, `cli/index.mjs`):** Treated Crossref `withdrawal` updates and `WITHDRAWN:` title prefixes as `RETRACTED_WORK` (`FAIL`), surfaced Crossref `expression_of_concern` updates, `has-expression-of-concern` relations, `Expression of Concern:` titles, and Europe PMC `Expression of Concern` publication types as `EXPRESSION_OF_CONCERN` (`PASS-WITH-UNVERIFIED`) with structured `concern_evidence` (`notice_doi`) and CLI `--pretty` banners, and added `findMissingCoauthors()` for 2–5 author entries with DataCite comma, 2-letter East Asian surname inversion, apostrophe, and hyphenated/compound surname normalization.
+- **`ACA-36` draft hygiene & core `SKILL.md` `verify-bib` wiring (`manuscript-guard.cjs`, `skills/sinura/SKILL.md`):** Extended `ACA-36` to catch `Lorem ipsum`, `XX%`/`XX\%` (Markdown and LaTeX), angle-bracket draft placeholders (`<nama kampus>`, `<author name>`, exempting HTML `<title>` tags and inline math), and invisible zero-width characters (reporting explicit `U+XXXX` codepoints without double-flagging emojis or non-Latin ZWNJ/ZWJ), and added `scripts/verify-bib.cjs` to the component table in `skills/sinura/SKILL.md`.
+
 ## [1.5.0] - 2026-12-29
 
 ### Added
