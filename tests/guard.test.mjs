@@ -1975,3 +1975,132 @@ test("Fase 30: .docx side parts ignore Track Changes deletions, footnote separat
     );
   });
 });
+
+test("Fase 34: --blind-check flags LaTeX multiline identity macros, emails, ORCID, repo URLs, self-identifying prose, Acknowledgments, and .docx core.xml/headers without echoing raw PII", () => {
+  withTempDir((dir) => {
+    // 1. LaTeX multi-file manuscript with multiline \author, \thanks, ORCID, email, GitHub, self-identifying phrase, and Acknowledgments
+    fs.mkdirSync(path.join(dir, "chapters"), { recursive: true });
+    const mainTex = path.join(dir, "main.tex");
+    fs.writeFileSync(
+      mainTex,
+      [
+        "\\documentclass{article}",
+        "\\author{",
+        "  \\IEEEauthorblockN{Jane Doe}\\\\",
+        "  \\IEEEauthorblockA{Dept. of CS, Univ. X}",
+        "}",
+        "\\thanks{Supported by Grant ABC-123.}",
+        "\\begin{document}",
+        "\\include{chapters/body}",
+        "\\section*{Acknowledgments}",
+        "Thank you to Prof. X.",
+        "\\end{document}",
+      ].join("\n"),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(dir, "chapters", "body.tex"),
+      [
+        "\\section{Introduction}",
+        "Contact jane.secret@uni.edu or https://orcid.org/0000-0001-2345-6789.",
+        "Code is at https://github.com/janedoe-lab/private-eval.",
+        "In our previous work, we evaluated this pipeline.",
+      ].join("\n"),
+      "utf8"
+    );
+
+    // Without --blind-check: zero ACA-35 findings (opt-in only)
+    const rDefault = runGuard(["check", mainTex]);
+    assert.equal(rDefault.json.mechanical_findings.filter((f) => f.rule === "ACA-35").length, 0);
+
+    // With --blind-check --strict: catches all leaks and NEVER echoes raw PII email/username/creator
+    const rBlind = runGuard(["check", mainTex, "--blind-check", "--strict"]);
+    assert.equal(rBlind.status, 1);
+    const blindMsgs = rBlind.json.mechanical_findings.filter((f) => f.rule === "ACA-35").map((f) => f.message);
+    assert.ok(blindMsgs.some((m) => m.includes("\\author{}")));
+    assert.ok(blindMsgs.some((m) => m.includes("\\thanks{}")));
+    assert.ok(blindMsgs.some((m) => /Acknowledgments/i.test(m)));
+    assert.ok(blindMsgs.some((m) => /email address/i.test(m)));
+    assert.ok(blindMsgs.some((m) => /ORCID/i.test(m)));
+    assert.ok(blindMsgs.some((m) => /repository URL/i.test(m)));
+    assert.ok(blindMsgs.some((m) => /self-identifying phrasing/i.test(m)));
+    assert.ok(!rBlind.stdout.includes("jane.secret@uni.edu"), "Blind-check output must not echo raw email PII");
+    assert.ok(!rBlind.stdout.includes("janedoe-lab"), "Blind-check output must not echo raw repo username");
+
+    // 2. .docx with docProps/core.xml creator + running header email leak
+    const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const para = (t) => `<w:p><w:r><w:t>${t}</w:t></w:r></w:p>`;
+    const docxFp = path.join(dir, "blind-leak.docx");
+    fs.writeFileSync(
+      docxFp,
+      buildZip([
+        { name: "word/document.xml", data: `<w:document ${W_NS}><w:body>${para("Pada penelitian kami sebelumnya metode ini diuji.")}</w:body></w:document>`, method: 8 },
+        { name: "word/_rels/document.xml.rels", data: '<Relationships><Relationship Target="header1.xml"/></Relationships>', method: 0 },
+        { name: "word/header1.xml", data: `<w:hdr ${W_NS}>${para("Draft by budi.rahasia@campus.ac.id")}</w:hdr>`, method: 8 },
+        {
+          name: "docProps/core.xml",
+          data: '<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Budi Rahasia</dc:creator><cp:lastModifiedBy>Siti Editor</cp:lastModifiedBy></cp:coreProperties>',
+          method: 8,
+        },
+      ])
+    );
+    const rDocx = runGuard(["check", docxFp, "--blind-check", "--strict"]);
+    assert.equal(rDocx.status, 1);
+    const docxFindings = rDocx.json.mechanical_findings.filter((f) => f.rule === "ACA-35");
+    assert.ok(docxFindings.some((f) => f.file === "blind-leak.docx#core.xml" && f.message.includes("<dc:creator>")));
+    assert.ok(docxFindings.some((f) => f.file === "blind-leak.docx#core.xml" && f.message.includes("<cp:lastModifiedBy>")));
+    assert.ok(docxFindings.some((f) => f.file === "blind-leak.docx#header1" && /email/i.test(f.message)));
+    assert.ok(docxFindings.some((f) => f.file === "blind-leak.docx" && /penelitian kami sebelumnya/i.test(f.message)));
+    assert.ok(!rDocx.stdout.includes("Budi Rahasia"), "Must not echo raw docProps creator name");
+    assert.ok(!rDocx.stdout.includes("budi.rahasia@campus.ac.id"), "Must not echo raw header email");
+  });
+});
+
+test("Fase 34: --blind-check stays clean on properly anonymized LaTeX, Markdown, and .docx manuscripts", () => {
+  withTempDir((dir) => {
+    const cleanTex = path.join(dir, "anon.tex");
+    fs.writeFileSync(
+      cleanTex,
+      [
+        "\\documentclass{article}",
+        "\\author{Anonymous Author(s)}",
+        "\\iffalse",
+        "\\author{Hidden Real Author}",
+        "\\thanks{Hidden Grant}",
+        "\\fi",
+        "\\begin{document}",
+        "\\section{Introduction}",
+        "Code is available at https://anonymous.4open.science/r/eval-1234.",
+        "Contact placeholder@example.edu for demo format.",
+        "\\begin{thebibliography}{9}",
+        "\\bibitem{ref1} PyTorch, https://github.com/pytorch/pytorch, orcid.org/0000-0001-0000-0000.",
+        "\\end{thebibliography}",
+        "\\end{document}",
+      ].join("\n"),
+      "utf8"
+    );
+    const rTex = runGuard(["check", cleanTex, "--blind-check", "--strict"]);
+    assert.equal(rTex.status, 0, `Unexpected blind-check findings: ${JSON.stringify(rTex.json?.mechanical_findings)}`);
+
+    const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const cleanDocx = path.join(dir, "anon.docx");
+    fs.writeFileSync(
+      cleanDocx,
+      buildZip([
+        {
+          name: "word/document.xml",
+          data: `<w:document ${W_NS}><w:body><w:p><w:r><w:t>Evaluasi dilakukan dengan repositori https://anonymous.4open.science/r/abc.</w:t></w:r></w:p></w:body></w:document>`,
+          method: 8,
+        },
+        {
+          name: "docProps/core.xml",
+          data: '<cp:coreProperties><dc:creator>Anonymous</dc:creator><cp:lastModifiedBy>Author</cp:lastModifiedBy></cp:coreProperties>',
+          method: 8,
+        },
+      ])
+    );
+    const rDocx = runGuard(["check", cleanDocx, "--blind-check", "--strict"]);
+    assert.equal(rDocx.status, 0, `Unexpected .docx blind-check findings: ${JSON.stringify(rDocx.json?.mechanical_findings)}`);
+  });
+});
+

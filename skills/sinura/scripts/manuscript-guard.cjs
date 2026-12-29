@@ -10,6 +10,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
+const { checkDocxCoreMetadata, parseDocxCoreMetadata, scanBlindHygiene } = require("./blind-check.cjs");
 
 const IGNORE_DIRS = new Set([
   ".git",
@@ -746,7 +747,10 @@ function extractDocxParts(buffer, options = {}) {
     }
   }
 
-  return { bodyText, sideParts };
+  const coreBuf = takeEntry("docProps/core.xml");
+  const coreMeta = coreBuf ? parseDocxCoreMetadata(coreBuf.toString("utf8")) : null;
+
+  return { bodyText, sideParts, coreMeta };
 }
 
 function extractDocxText(buffer, options = {}) {
@@ -763,7 +767,7 @@ function readManuscriptParts(filePath, ext) {
     }
     return extractDocxParts(fs.readFileSync(filePath));
   }
-  return { bodyText: fs.readFileSync(filePath, "utf8"), sideParts: [] };
+  return { bodyText: fs.readFileSync(filePath, "utf8"), sideParts: [], coreMeta: null };
 }
 
 function readManuscriptText(filePath, ext) {
@@ -2196,6 +2200,19 @@ function scanText(text, relName, ext, options = {}) {
     scanRepeatedOpeners(activeLines, isTex, relName, state.findings);
   }
 
+  if (options.blindCheck) {
+    scanBlindHygiene({
+      activeLines,
+      isTex,
+      relName,
+      readBraceGroup,
+      skipBracketGroup,
+      stripQuotesWithState,
+      referenceHeadingRe: PATTERNS.REFERENCE_HEADING,
+      findings: state.findings,
+    });
+  }
+
   const abstracts = options.skipAbstracts
     ? []
     : scanAbstracts(text, isTex, activeLines, relName, state.findings, options);
@@ -2469,7 +2486,7 @@ function scanTarget(targetPath, options = {}) {
     const rel = path.relative(root, fp) || path.basename(fp);
     const ext = path.extname(fp).toLowerCase();
     if (ext === ".tex") aggregate.texFilesCount += 1;
-    const { bodyText, sideParts } = readManuscriptParts(fp, ext);
+    const { bodyText, sideParts, coreMeta } = readManuscriptParts(fp, ext);
     const res = scanText(bodyText, rel, ext === ".docx" ? ".md" : ext, options);
     aggregate.placeholders.push(...res.placeholders);
     aggregate.findings.push(...res.findings);
@@ -2486,6 +2503,10 @@ function scanTarget(targetPath, options = {}) {
     aggregate.sections.push(...res.sections);
     aggregate.eqLabels.push(...res.eqLabels);
     aggregate.abstracts.push(...res.abstracts);
+
+    if (options.blindCheck && coreMeta) {
+      checkDocxCoreMetadata(coreMeta, rel, aggregate.findings);
+    }
 
     if (sideParts.length > 0) {
       const sideOpts = { ...options, skipAbstracts: true, proseLint: false };
@@ -3136,6 +3157,7 @@ function parseCheckArgs(rest) {
   let venue = null;
   let checkUnusedBib = false;
   let proseLint = false;
+  let blindCheck = false;
   let referenceYear = null;
   const ignoreRulesRaw = [];
 
@@ -3170,6 +3192,10 @@ function parseCheckArgs(rest) {
     }
     if (raw === "--prose-lint") {
       proseLint = true;
+      continue;
+    }
+    if (raw === "--blind-check") {
+      blindCheck = true;
       continue;
     }
 
@@ -3232,7 +3258,7 @@ function parseCheckArgs(rest) {
   }
 
   const ignoreRules = [...normalizeIgnoreRules(ignoreRulesRaw)];
-  const options = { abstractMin, abstractMax, lang, venue, checkUnusedBib, proseLint };
+  const options = { abstractMin, abstractMax, lang, venue, checkUnusedBib, proseLint, blindCheck };
   if (final) options.final = true;
   if (referenceYear !== null) options.referenceYear = referenceYear;
   if (ignoreRules.length > 0) options.ignoreRules = ignoreRules;
