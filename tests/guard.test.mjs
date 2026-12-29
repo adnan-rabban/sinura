@@ -2302,6 +2302,74 @@ test("Fase 37: --report refuses overwriting unrelated .md files while allowing r
   });
 });
 
+test("Fase 37: --blind-check covers YAML front matter, hyperref pdfauthor, .docx w:author/comments/app.xml, blind_check_note, and avoids YAML false positives", () => {
+  withTempDir((dir) => {
+    // 1. YAML front matter (.qmd/.md) & LaTeX hyperref pdfauthor without echoing PII
+    const qmdLeak = path.join(dir, "a.qmd");
+    const texLeak = path.join(dir, "b.tex");
+    const qmdClean = path.join(dir, "c.qmd");
+    const repFp = path.join(dir, "blind-report.md");
+
+    fs.writeFileSync(qmdLeak, "---\ntitle: Study\nauthor:\n  - name: Budi Santoso\n---\n\nTeks bersih.\n", "utf8");
+    fs.writeFileSync(texLeak, "\\documentclass{article}\n\\hypersetup{pdftitle={Paper}, pdfauthor={\\textbf{Budi Santoso}}}\n\\begin{document}\nTeks bersih.\n\\end{document}\n", "utf8");
+    fs.writeFileSync(
+      qmdClean,
+      [
+        "---",
+        "title: Blinded Paper",
+        "author:",
+        "  # Blinded for double-blind review",
+        "  - name: Anonymous",
+        "    corresponding: true",
+        'authors: ["Anonymous", "Anonymous"]',
+        "---",
+        "",
+        "Teks bersih.",
+      ].join("\n"),
+      "utf8"
+    );
+
+    for (const fp of [qmdLeak, texLeak]) {
+      const res = runGuard(["check", fp, "--blind-check", "--final"]);
+      assert.equal(res.status, 1, fp);
+      assert.ok(res.json.mechanical_findings.some((f) => f.rule === "ACA-35"));
+      assert.ok(!res.stdout.includes("Budi"), `Must not echo author name in ${fp}`);
+    }
+
+    const cleanRes = runGuard(["check", qmdClean, "--blind-check", "--final", "--report", repFp]);
+    assert.equal(cleanRes.status, 0, `Unexpected YAML blind-check findings: ${JSON.stringify(cleanRes.json?.mechanical_findings)}`);
+    assert.match(cleanRes.json.blind_check_note || "", /does not prove anonymity/);
+    assert.match(fs.readFileSync(repFp, "utf8"), /does not prove anonymity/);
+
+    // 2. .docx tracked-change author, comment author, and docProps/app.xml (Company/Manager) — opt-in only
+    const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const doc = (body) => `<w:document ${W_NS}><w:body>${body}</w:body></w:document>`;
+    const text = "<w:p><w:r><w:t>Teks bersih.</w:t></w:r></w:p>";
+    const cases = {
+      "ins.docx": [{ name: "word/document.xml", data: doc(`<w:p><w:ins w:author="Budi Rahasia"><w:r><w:t>Teks bersih.</w:t></w:r></w:ins></w:p>`), method: 8 }],
+      "com.docx": [
+        { name: "word/document.xml", data: doc(text), method: 8 },
+        { name: "word/comments.xml", data: `<w:comments ${W_NS}><w:comment w:id="1" w:author='Siti Rahasia'/></w:comments>`, method: 8 },
+      ],
+      "app.docx": [
+        { name: "word/document.xml", data: doc(text), method: 8 },
+        { name: "docProps/app.xml", data: "<Properties><Company>Kampus Rahasia</Company><Manager>Dekan X</Manager></Properties>", method: 8 },
+      ],
+    };
+
+    for (const [name, entries] of Object.entries(cases)) {
+      const fp = path.join(dir, name);
+      fs.writeFileSync(fp, buildZip(entries));
+      const rBlind = runGuard(["check", fp, "--blind-check", "--final"]);
+      assert.equal(rBlind.status, 1, `${name} should fail --blind-check`);
+      assert.ok(rBlind.json.mechanical_findings.some((f) => f.rule === "ACA-35"));
+      assert.doesNotMatch(rBlind.stdout, /Budi Rahasia|Siti Rahasia|Kampus Rahasia|Dekan X/);
+      const rPlain = runGuard(["check", fp, "--final"]);
+      assert.equal(rPlain.status, 0, `${name} without --blind-check must pass`);
+    }
+  });
+});
+
 test("Fase 40: --report escapes HTML tags in prose table cells while keeping backtick code spans intact", () => {
   withTempDir((dir) => {
     const mdFp = path.join(dir, "m.md");
@@ -2338,5 +2406,45 @@ test("Fase 40: --report escapes HTML tags in prose table cells while keeping bac
     const docxReport = fs.readFileSync(docxRepFp, "utf8");
     assert.match(docxReport, /&lt;Company&gt; metadata is filled in/);
     assert.doesNotMatch(docxReport, /Kampus Rahasia/);
+  });
+});
+
+test("Fase 40: --blind-check detects huggingface.co & github.io leaks with path-aware exemptions", () => {
+  withTempDir((dir) => {
+    const leakFiles = {
+      "hf-model.md": "Bobot model tersedia di https://huggingface.co/budi/clinical-bert-v1 untuk evaluasi.\n",
+      "hf-ds.md": "Dataset diunggah ke https://huggingface.co/datasets/budi/indo-corpus-2026 pada tahap awal.\n",
+      "hf-space.md": "Demo interaktif dapat diakses di https://huggingface.co/spaces/budi/demo-app.\n",
+      "gh-io.md": "Halaman proyek tersedia di https://budi.github.io/my-paper/.\n",
+    };
+    for (const [name, content] of Object.entries(leakFiles)) {
+      const fp = path.join(dir, name);
+      fs.writeFileSync(fp, content, "utf8");
+      const res = runGuard(["check", fp, "--blind-check", "--final"]);
+      assert.equal(res.status, 1, `${name} should fail --blind-check --final`);
+      assert.ok(res.json.mechanical_findings.some((f) => f.rule === "ACA-35"), `${name} should emit ACA-35`);
+      assert.ok(!res.stdout.includes("budi"), `${name} must not echo owner username`);
+    }
+
+    // Safe HF static routes, 2-segment public datasets, subpages, and anonymous placeholders must NOT trigger ACA-35
+    const safeFp = path.join(dir, "safe.md");
+    fs.writeFileSync(
+      safeFp,
+      [
+        "Dokumentasi: https://huggingface.co/docs/transformers/index",
+        "Artikel: https://huggingface.co/papers/2401.12345 dan https://huggingface.co/blog/llama2",
+        "Tugas: https://huggingface.co/tasks/text-classification",
+        "Benchmark publik: https://huggingface.co/datasets/squad dan https://huggingface.co/datasets/squad/viewer.",
+        "Anonim: https://huggingface.co/anonymous/model-v1 dan https://huggingface.co/datasets/anonymous/data.",
+        "Halaman generik: https://pages.github.io/ dan https://anonymous.github.io/project.",
+      ].join("\n") + "\n",
+      "utf8"
+    );
+    const safeRes = runGuard(["check", safeFp, "--blind-check", "--final"]);
+    assert.equal(
+      safeRes.status,
+      0,
+      `Safe HF/github.io URLs must not trigger ACA-35: ${JSON.stringify(safeRes.json?.mechanical_findings)}`
+    );
   });
 });

@@ -10,7 +10,15 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
-const { checkDocxCoreMetadata, parseDocxCoreMetadata, scanBlindHygiene } = require("./blind-check.cjs");
+const {
+  checkDocxCoreMetadata,
+  checkDocxIdentity,
+  checkFrontMatter,
+  hasNonAnonymousXmlAuthor,
+  parseDocxAppIdentity,
+  parseDocxCoreMetadata,
+  scanBlindHygiene,
+} = require("./blind-check.cjs");
 const {
   computeFileStats,
   formatMarkdownAuditReport,
@@ -730,9 +738,13 @@ function extractDocxParts(buffer, options = {}) {
   if (!docBuf) {
     throw new Error("Invalid .docx archive (missing word/document.xml).");
   }
+  const wantIdentity = Boolean(options.blindCheck);
+  const docXml = docBuf.toString("utf8");
+  let hasAuthor = wantIdentity ? hasNonAnonymousXmlAuthor(docXml) : false;
+
   const stylesBuf = takeEntry("word/styles.xml");
   const stylesXml = stylesBuf ? stylesBuf.toString("utf8") : "";
-  const bodyText = convertDocxXmlToText(docBuf.toString("utf8"), stylesXml);
+  const bodyText = convertDocxXmlToText(docXml, stylesXml);
 
   const relsBuf = takeEntry("word/_rels/document.xml.rels");
   const relsXml = relsBuf ? relsBuf.toString("utf8") : "";
@@ -745,7 +757,11 @@ function extractDocxParts(buffer, options = {}) {
   for (const target of sideTargets) {
     const partBuf = takeEntry(target);
     if (!partBuf) continue;
-    const rawXml = stripDocxNoteSeparators(partBuf.toString("utf8"));
+    const partXml = partBuf.toString("utf8");
+    if (wantIdentity && !hasAuthor && hasNonAnonymousXmlAuthor(partXml)) {
+      hasAuthor = true;
+    }
+    const rawXml = stripDocxNoteSeparators(partXml);
     const text = convertDocxXmlToText(rawXml, stylesXml);
     if (text.trim()) {
       const label = target.replace(/^word\//i, "").replace(/\.xml$/i, "");
@@ -753,17 +769,30 @@ function extractDocxParts(buffer, options = {}) {
     }
   }
 
-  const coreBuf = takeEntry("docProps/core.xml");
-  const coreMeta = coreBuf ? parseDocxCoreMetadata(coreBuf.toString("utf8")) : null;
+  let coreMeta = null;
+  let identity = null;
+  if (wantIdentity) {
+    const coreBuf = takeEntry("docProps/core.xml");
+    coreMeta = coreBuf ? parseDocxCoreMetadata(coreBuf.toString("utf8")) : null;
+    if (!hasAuthor) {
+      const commentsBuf = takeEntry("word/comments.xml");
+      if (commentsBuf && hasNonAnonymousXmlAuthor(commentsBuf.toString("utf8"))) {
+        hasAuthor = true;
+      }
+    }
+    const appBuf = takeEntry("docProps/app.xml");
+    const appFields = appBuf ? parseDocxAppIdentity(appBuf.toString("utf8")) : [];
+    identity = { hasAuthor, appFields };
+  }
 
-  return { bodyText, sideParts, coreMeta };
+  return { bodyText, sideParts, coreMeta, identity };
 }
 
 function extractDocxText(buffer, options = {}) {
   return extractDocxParts(buffer, options).bodyText;
 }
 
-function readManuscriptParts(filePath, ext) {
+function readManuscriptParts(filePath, ext, options = {}) {
   if (ext === ".docx") {
     const st = fs.statSync(filePath);
     if (st.size > MAX_DOCX_BYTES) {
@@ -771,9 +800,9 @@ function readManuscriptParts(filePath, ext) {
         `.docx file exceeds safety size limit (${Math.round(MAX_DOCX_BYTES / (1024 * 1024))} MB): ${path.basename(filePath)}`
       );
     }
-    return extractDocxParts(fs.readFileSync(filePath));
+    return extractDocxParts(fs.readFileSync(filePath), { blindCheck: Boolean(options.blindCheck) });
   }
-  return { bodyText: fs.readFileSync(filePath, "utf8"), sideParts: [], coreMeta: null };
+  return { bodyText: fs.readFileSync(filePath, "utf8"), sideParts: [], coreMeta: null, identity: null };
 }
 
 function readManuscriptText(filePath, ext) {
@@ -2531,7 +2560,7 @@ function scanTarget(targetPath, options = {}) {
     const ext = path.extname(fp).toLowerCase();
     const isDocx = ext === ".docx";
     if (ext === ".tex") aggregate.texFilesCount += 1;
-    const { bodyText, sideParts, coreMeta } = readManuscriptParts(fp, ext);
+    const { bodyText, sideParts, coreMeta, identity } = readManuscriptParts(fp, ext, options);
     const res = scanText(bodyText, rel, isDocx ? ".md" : ext, isDocx ? { ...options, isDocx: true } : options);
     aggregate.placeholders.push(...res.placeholders);
     aggregate.findings.push(...res.findings);
@@ -2552,8 +2581,10 @@ function scanTarget(targetPath, options = {}) {
     aggregate.abstracts.push(...res.abstracts);
     fileStatsList.push(computeFileStats(res.activeLines, ext === ".tex", rel, PATTERNS.REFERENCE_HEADING));
 
-    if (options.blindCheck && coreMeta) {
-      checkDocxCoreMetadata(coreMeta, rel, aggregate.findings);
+    if (options.blindCheck) {
+      if (coreMeta) checkDocxCoreMetadata(coreMeta, rel, aggregate.findings);
+      if (identity) checkDocxIdentity(identity, rel, aggregate.findings);
+      if (ext === ".md" || ext === ".qmd") checkFrontMatter(bodyText, rel, aggregate.findings);
     }
 
     if (sideParts.length > 0) {
@@ -2928,6 +2959,10 @@ function runCheck(targetPath, options = {}) {
   if (referenceMetrics) {
     out.reference_metrics = referenceMetrics;
   }
+  if (options.blindCheck) {
+    out.blind_check_note =
+      "Heuristic check: no ACA-35 finding does not prove anonymity. Review names, affiliations, links, and file properties manually.";
+  }
   if (options.reportPath) {
     const mdReport = formatMarkdownAuditReport(out, agg.manuscriptStats);
     const written = writeMarkdownReportSafe(options.reportPath, mdReport, {
@@ -2945,7 +2980,7 @@ function runLedger(targetPath) {
 
   return {
     tool: "sinura/manuscript-guard",
-    version: "1.5.0",
+    version: "1.5.1",
     files_scanned: agg.filesCount,
     manuscript_stats: agg.manuscriptStats,
     sections: agg.sections,

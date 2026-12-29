@@ -476,6 +476,9 @@ function renderPrettyCheckReport(result, palette) {
   if (result.report_written) {
     lines.push(`${sym.ok}  Report         ${palette.fg(result.report_written)}`);
   }
+  if (result.blind_check_note) {
+    lines.push(`${sym.done}  Blind note     ${palette.muted(result.blind_check_note)}`);
+  }
 
   if (Array.isArray(result.abstracts) && result.abstracts.length > 0) {
     lines.push("");

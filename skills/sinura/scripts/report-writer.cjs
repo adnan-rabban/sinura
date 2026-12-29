@@ -257,6 +257,10 @@ function formatMarkdownAuditReport(result, stats) {
   if (Array.isArray(result.ignored_rules) && result.ignored_rules.length > 0) {
     lines.push(`| Ignored Rules | ${result.ignored_rules.join(", ")} (${result.ignored_findings_count ?? 0} suppressed) |`);
   }
+  if (result.blind_check_note) {
+    lines.push("");
+    lines.push(`> **Double-Blind Note:** ${escapeMdCell(result.blind_check_note)}`);
+  }
 
   if (stats) {
     lines.push("");
