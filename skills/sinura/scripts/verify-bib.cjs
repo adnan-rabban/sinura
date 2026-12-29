@@ -27,6 +27,9 @@ const ARXIV_NEW_ID_RE = /^(\d{4}\.\d{4,5})(?:v\d+)?$/i;
 const ARXIV_OLD_ID_RE = /^([a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?$/i;
 const ARXIV_URL_RE =
   /arxiv\.org\/(?:abs|pdf|html)\/(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Za-z]{2})?\/\d{7})(?:v\d+)?(?:\.pdf)?(?:[?#\s)\]}]|$)/i;
+const ARXIV_INLINE_RE = /\barxiv:\s*(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?\b/i;
+const PREPRINT_DOI_RE = /^10\.(?:48550\/arxiv\.|1101\/|2139\/ssrn\.|31219\/osf\.io|26434\/chemrxiv|20944\/preprints)/i;
+const RETRACTED_TITLE_RE = /^RETRACTED(?:\s+ARTICLE)?\s*:/i;
 
 function stripLatex(raw) {
   if (!raw) return "";
@@ -197,8 +200,11 @@ function deriveArxivDoi(entry) {
   if (!entry) return null;
   const rawEprint = stripLatex(entry.eprint || "").trim();
   const prefix = stripLatex(entry.archivePrefix || entry.eprintType || "").trim().toLowerCase();
+  if (prefix && prefix !== "arxiv") {
+    return null;
+  }
 
-  if (rawEprint && (!prefix || prefix === "arxiv")) {
+  if (rawEprint) {
     const hasExplicitArxivPrefix = /^arxiv:/i.test(rawEprint);
     if (prefix === "arxiv" || hasExplicitArxivPrefix || (!prefix && Boolean(entry.primaryClass))) {
       const cleaned = rawEprint.replace(/^arxiv:\s*/i, "").trim();
@@ -209,11 +215,18 @@ function deriveArxivDoi(entry) {
     }
   }
 
-  for (const field of [entry.url, entry.howpublished]) {
+  for (const field of [entry.url, entry.howpublished, entry.note]) {
     if (!field) continue;
     const raw = stripLatex(field).trim();
     const um = raw.match(ARXIV_URL_RE);
     if (um) return `10.48550/arXiv.${um[1]}`;
+  }
+
+  for (const field of [entry.howpublished, entry.journal, entry.journalTitle, entry.note]) {
+    if (!field) continue;
+    const raw = stripLatex(field).trim();
+    const im = raw.match(ARXIV_INLINE_RE);
+    if (im) return `10.48550/arXiv.${im[1]}`;
   }
 
   return null;
@@ -432,6 +445,9 @@ function parseBibEntries(text, relName = "references.bib") {
       eprintType: fields.eprinttype || "",
       primaryClass: fields.primaryclass || "",
       howpublished: fields.howpublished || "",
+      journal: fields.journal || "",
+      journalTitle: fields.journaltitle || "",
+      note: fields.note || "",
     });
   }
 
@@ -498,6 +514,9 @@ function parseRisEntries(text, relName = "references.ris") {
         eprintType: "",
         primaryClass: "",
         howpublished: "",
+        journal: "",
+        journalTitle: "",
+        note: "",
       });
     }
     current = null;
@@ -715,6 +734,69 @@ async function safeFetchJson(
   }
 }
 
+function extractCrossrefRetraction(msg, title) {
+  const rel = msg && msg.relation ? msg.relation : null;
+  if (rel && Array.isArray(rel["is-retracted-by"]) && rel["is-retracted-by"].length > 0) {
+    const first = rel["is-retracted-by"].find((r) => r && r.id) || rel["is-retracted-by"][0];
+    const normNotice = first && first.id ? normalizeDoi(first.id) : null;
+    return {
+      source: "crossref",
+      notice_doi: normNotice && normNotice.valid ? normNotice.normalized : first && first.id ? String(first.id) : null,
+      reason: "Crossref relation is-retracted-by",
+    };
+  }
+  if (Array.isArray(msg["updated-by"])) {
+    const hit = msg["updated-by"].find(
+      (u) => u && /retract/i.test(`${u.type || ""} ${u.label || ""}`)
+    );
+    if (hit) {
+      const normNotice = hit.DOI ? normalizeDoi(hit.DOI) : null;
+      return {
+        source: "crossref",
+        notice_doi: normNotice && normNotice.valid ? normNotice.normalized : hit.DOI ? String(hit.DOI) : null,
+        reason: `Crossref updated-by (${hit.type || hit.label || "retraction"})`,
+      };
+    }
+  }
+  if (Array.isArray(msg["update-to"])) {
+    const hit = msg["update-to"].find(
+      (u) => u && /retract/i.test(`${u.type || ""} ${u.label || ""}`)
+    );
+    if (hit) {
+      const normTarget = hit.DOI ? normalizeDoi(hit.DOI) : null;
+      return {
+        source: "crossref",
+        notice_doi: msg.DOI || null,
+        target_doi: normTarget && normTarget.valid ? normTarget.normalized : hit.DOI ? String(hit.DOI) : null,
+        reason: `Cited DOI is a Crossref retraction notice (${hit.type || hit.label || "retraction"})`,
+      };
+    }
+  }
+  if (RETRACTED_TITLE_RE.test(String(title || "").trim())) {
+    return {
+      source: "crossref",
+      notice_doi: null,
+      reason: "Title carries RETRACTED prefix",
+    };
+  }
+  return null;
+}
+
+function extractCrossrefPublishedVersion(msg) {
+  const rel = msg && msg.relation ? msg.relation : null;
+  if (!rel || !Array.isArray(rel["is-preprint-of"]) || rel["is-preprint-of"].length === 0) {
+    return null;
+  }
+  for (const item of rel["is-preprint-of"]) {
+    if (!item || !item.id) continue;
+    const norm = normalizeDoi(item.id);
+    if (norm.valid && norm.normalized.toLowerCase() !== String(msg.DOI || "").toLowerCase()) {
+      return { doi: norm.normalized, source: "crossref" };
+    }
+  }
+  return null;
+}
+
 function extractCrossrefMetadata(data) {
   const msg = data && data.message ? data.message : null;
   if (!msg) return null;
@@ -729,12 +811,25 @@ function extractCrossrefMetadata(data) {
   const authors = Array.isArray(msg.author)
     ? msg.author.map((a) => a.family || a.name || a.literal || "").filter(Boolean)
     : [];
+  const retraction = extractCrossrefRetraction(msg, title);
+  const publishedVersion = extractCrossrefPublishedVersion(msg);
+  let openAccessUrl = null;
+  if (Array.isArray(msg.link)) {
+    const pdfLink = msg.link.find(
+      (l) => l && typeof l.URL === "string" && /^https:\/\//i.test(l.URL) && /pdf/i.test(String(l["content-type"] || ""))
+    );
+    const anyHttps = pdfLink || msg.link.find((l) => l && typeof l.URL === "string" && /^https:\/\//i.test(l.URL));
+    if (anyHttps) openAccessUrl = anyHttps.URL;
+  }
   return {
     source: "crossref",
     doi: msg.DOI || "",
     title,
     years: [...new Set(years)],
     authors,
+    retraction,
+    publishedVersion,
+    openAccessUrl,
   };
 }
 
@@ -752,11 +847,60 @@ function extractDataCiteMetadata(data) {
     : [];
   const resourceTypeGeneral =
     attrs.types && attrs.types.resourceTypeGeneral ? String(attrs.types.resourceTypeGeneral) : "";
-  const hasVersionRelation =
-    Array.isArray(attrs.relatedIdentifiers) &&
-    attrs.relatedIdentifiers.some(
-      (rel) => rel && String(rel.relationType || "").toLowerCase() === "hasversion"
-    );
+  const relList = Array.isArray(attrs.relatedIdentifiers) ? attrs.relatedIdentifiers : [];
+  const hasVersionRelation = relList.some(
+    (rel) => rel && String(rel.relationType || "").toLowerCase() === "hasversion"
+  );
+
+  let retraction = null;
+  const retractRel = relList.find(
+    (rel) => rel && String(rel.relationType || "").toLowerCase() === "isretractedby"
+  );
+  if (retractRel) {
+    const normNotice = retractRel.relatedIdentifier ? normalizeDoi(retractRel.relatedIdentifier) : null;
+    retraction = {
+      source: "datacite",
+      notice_doi:
+        normNotice && normNotice.valid
+          ? normNotice.normalized
+          : retractRel.relatedIdentifier
+            ? String(retractRel.relatedIdentifier)
+            : null,
+      reason: "DataCite relatedIdentifier IsRetractedBy",
+    };
+  } else if (RETRACTED_TITLE_RE.test(String(title || "").trim())) {
+    retraction = {
+      source: "datacite",
+      notice_doi: null,
+      reason: "Title carries RETRACTED prefix",
+    };
+  }
+
+  let publishedVersion = null;
+  const selfDoiLower = String(attrs.doi || "").toLowerCase();
+  for (const rel of relList) {
+    if (!rel || !rel.relatedIdentifier) continue;
+    const relType = String(rel.relationType || "").toLowerCase();
+    const idType = String(rel.relatedIdentifierType || "").toUpperCase();
+    if (
+      idType === "DOI" &&
+      (relType === "isversionof" || relType === "ispreviousversionof" || relType === "ispublishedin")
+    ) {
+      const norm = normalizeDoi(rel.relatedIdentifier);
+      if (
+        norm.valid &&
+        norm.normalized.toLowerCase() !== selfDoiLower &&
+        !/^10\.(?:48550\/arxiv\.|5281\/zenodo\.)/i.test(norm.normalized)
+      ) {
+        publishedVersion = { doi: norm.normalized, source: "datacite" };
+        break;
+      }
+    }
+  }
+
+  const openAccessUrl =
+    typeof attrs.url === "string" && /^https:\/\//i.test(attrs.url.trim()) ? attrs.url.trim() : null;
+
   return {
     source: "datacite",
     doi: attrs.doi || "",
@@ -765,10 +909,17 @@ function extractDataCiteMetadata(data) {
     authors,
     resourceTypeGeneral,
     hasVersionRelation,
+    retraction,
+    publishedVersion,
+    openAccessUrl,
   };
 }
 
-function compareEntryWithRemote(entry, remote) {
+function isPreprintDoiOrSource(doi, doiSource) {
+  return doiSource === "derived_arxiv_eprint" || PREPRINT_DOI_RE.test(String(doi || ""));
+}
+
+function compareEntryWithRemote(entry, remote, { doiSource = null } = {}) {
   const notes = [];
   const mismatches = [];
 
@@ -819,6 +970,24 @@ function compareEntryWithRemote(entry, remote) {
     }
   }
 
+  // Retraction always takes priority over METADATA_MISMATCH (e.g. publisher prepended "RETRACTED: " to title)
+  if (remote.retraction) {
+    const res = {
+      status: "RETRACTED_WORK",
+      registry: remote.source,
+      title_similarity: titleSim,
+      remote_title: remote.title,
+      remote_years: remote.years,
+      remote_first_author: remote.authors[0] || null,
+      retraction_evidence: remote.retraction,
+      notes,
+    };
+    if (mismatches.length > 0) {
+      res.issues = mismatches;
+    }
+    return res;
+  }
+
   if (mismatches.length > 0 || !yearMatched) {
     return {
       status: "METADATA_MISMATCH",
@@ -832,7 +1001,7 @@ function compareEntryWithRemote(entry, remote) {
     };
   }
 
-  return {
+  const verified = {
     status: "VERIFIED",
     registry: remote.source,
     title_similarity: titleSim,
@@ -841,6 +1010,16 @@ function compareEntryWithRemote(entry, remote) {
     remote_first_author: remote.authors[0] || null,
     notes,
   };
+  if (remote.openAccessUrl) {
+    verified.open_access_url = remote.openAccessUrl;
+  }
+  if (remote.publishedVersion && isPreprintDoiOrSource(remote.doi || entry.doi, doiSource)) {
+    verified.published_version = remote.publishedVersion;
+    verified.notes.push(
+      `Preprint has a peer-reviewed published version (${remote.publishedVersion.doi}); consider updating this citation.`
+    );
+  }
+  return verified;
 }
 
 function extractOpenAlexCandidate(work) {
@@ -853,7 +1032,35 @@ function extractOpenAlexCandidate(work) {
         .map((a) => (a && a.author && a.author.display_name ? extractSurnameFromSingleAuthor(a.author.display_name) : ""))
         .filter(Boolean)
     : [];
-  return { source: "openalex", doi: doiRaw, title, years, authors };
+  const retraction = work.is_retracted === true
+    ? { source: "openalex", notice_doi: null, reason: "OpenAlex work marked is_retracted: true" }
+    : null;
+  let publishedVersion = null;
+  const primaryLoc = work.primary_location;
+  if (
+    primaryLoc &&
+    primaryLoc.source &&
+    (primaryLoc.source.type === "journal" || primaryLoc.source.type === "conference") &&
+    doiRaw &&
+    !PREPRINT_DOI_RE.test(doiRaw)
+  ) {
+    publishedVersion = {
+      doi: doiRaw,
+      venue: primaryLoc.source.display_name || null,
+      year: years[0] || null,
+      source: "openalex",
+    };
+  }
+  const openAccessUrl =
+    (work.open_access && typeof work.open_access.oa_url === "string" && /^https:\/\//i.test(work.open_access.oa_url)
+      ? work.open_access.oa_url
+      : null) ||
+    (work.best_oa_location &&
+    typeof work.best_oa_location.pdf_url === "string" &&
+    /^https:\/\//i.test(work.best_oa_location.pdf_url)
+      ? work.best_oa_location.pdf_url
+      : null);
+  return { source: "openalex", doi: doiRaw, title, years, authors, retraction, publishedVersion, openAccessUrl };
 }
 
 function isHighConfidenceCandidate(entry, cand, sim) {
@@ -895,7 +1102,19 @@ async function lookupMissingDoiCandidate(entry, ctx) {
         const cand = extractOpenAlexCandidate(work);
         const sim = computeTitleSimilarity(entry.title, cand.title);
         if (isHighConfidenceCandidate(entry, cand, sim)) {
-          return {
+          if (cand.retraction) {
+            return {
+              status: "RETRACTED_WORK",
+              registry: "openalex",
+              title_similarity: Number(sim.toFixed(3)),
+              suggested_doi: cand.doi || null,
+              remote_title: cand.title,
+              remote_years: cand.years,
+              retraction_evidence: cand.retraction,
+              notes: ["Matched OpenAlex record is marked retracted; do not cite without acknowledging retraction."],
+            };
+          }
+          const matched = {
             status: "SUGGESTED_MATCH",
             registry: "openalex",
             title_similarity: Number(sim.toFixed(3)),
@@ -904,12 +1123,16 @@ async function lookupMissingDoiCandidate(entry, ctx) {
             remote_years: cand.years,
             notes: ["Candidate found via OpenAlex title search; confirm manually before adding DOI to .bib."],
           };
+          if (cand.publishedVersion) {
+            matched.published_version = cand.publishedVersion;
+          }
+          if (cand.openAccessUrl) {
+            matched.open_access_url = cand.openAccessUrl;
+          }
+          return matched;
         }
       }
-      return {
-        status: "UNVERIFIED_NO_DOI",
-        message: "No high-confidence OpenAlex match found for title.",
-      };
+      // Fall through to Crossref / Europe PMC if OpenAlex returned no qualifying candidate
     }
     if (oaRes.status === 429) {
       // Fall through to Crossref bibliographic search if OpenAlex rate-limits
@@ -942,6 +1165,18 @@ async function lookupMissingDoiCandidate(entry, ctx) {
     if (!cand) continue;
     const sim = computeTitleSimilarity(entry.title, cand.title);
     if (isHighConfidenceCandidate(entry, cand, sim)) {
+      if (cand.retraction) {
+        return {
+          status: "RETRACTED_WORK",
+          registry: "crossref",
+          title_similarity: Number(sim.toFixed(3)),
+          suggested_doi: cand.doi || null,
+          remote_title: cand.title,
+          remote_years: cand.years,
+          retraction_evidence: cand.retraction,
+          notes: ["Matched Crossref record is marked retracted; do not cite without acknowledging retraction."],
+        };
+      }
       return {
         status: "SUGGESTED_MATCH",
         registry: "crossref",
@@ -1023,7 +1258,7 @@ async function verifySingleEntry(entry, ctx) {
       if (!meta) {
         return { ...base, doi: doiInfo.normalized, status: "NETWORK_ERROR", message: "Unexpected Crossref payload shape." };
       }
-      return { ...base, doi: doiInfo.normalized, ...compareEntryWithRemote(entry, meta) };
+      return { ...base, doi: doiInfo.normalized, ...compareEntryWithRemote(entry, meta, { doiSource }) };
     }
     if (crRes.status === 429) {
       return { ...base, doi: doiInfo.normalized, status: "RATE_LIMITED", message: crRes.error };
@@ -1169,10 +1404,23 @@ async function verifyBibEntries(entries, options = {}) {
     }
   }
 
+  const allowRetracted = Boolean(options.allowRetracted);
+  if (allowRetracted) {
+    for (const r of results) {
+      if (r.status === "RETRACTED_WORK") {
+        r.retraction_allowed = true;
+        r.notes = Array.isArray(r.notes)
+          ? [...r.notes, "Retraction allowed via --allow-retracted; verify explicit acknowledgment in manuscript."]
+          : ["Retraction allowed via --allow-retracted; verify explicit acknowledgment in manuscript."];
+      }
+    }
+  }
+
   const summary = {
     total_entries: results.length,
     verified: 0,
     verified_other_ra: 0,
+    retracted_work: 0,
     metadata_mismatch: 0,
     doi_not_found: 0,
     invalid_doi_format: 0,
@@ -1193,7 +1441,12 @@ async function verifyBibEntries(entries, options = {}) {
   let status = "PASS";
   if (results.length === 0) {
     status = "NO_ENTRIES";
-  } else if (summary.doi_not_found > 0 || summary.metadata_mismatch > 0 || summary.invalid_doi_format > 0) {
+  } else if (
+    summary.doi_not_found > 0 ||
+    summary.metadata_mismatch > 0 ||
+    summary.invalid_doi_format > 0 ||
+    (summary.retracted_work > 0 && !allowRetracted)
+  ) {
     status = "FAIL";
   } else if (summary.network_error > 0 || summary.rate_limited > 0) {
     status = "ERROR";
@@ -1203,7 +1456,8 @@ async function verifyBibEntries(entries, options = {}) {
     summary.skipped_placeholder > 0 ||
     summary.verified_other_ra > 0 ||
     summary.duplicate_keys > 0 ||
-    summary.duplicate_dois > 0
+    summary.duplicate_dois > 0 ||
+    (summary.retracted_work > 0 && allowRetracted)
   ) {
     status = "PASS-WITH-UNVERIFIED";
   }
@@ -1248,6 +1502,7 @@ async function verifyBibFile(targetPath, options = {}) {
 function parseVerifyArgs(rest) {
   let target = null;
   let strict = false;
+  let allowRetracted = false;
   let lookupMissingDoi = false;
   let mailto = null;
   let openalexApiKey = null;
@@ -1271,6 +1526,10 @@ function parseVerifyArgs(rest) {
     }
     if (raw === "--strict") {
       strict = true;
+      continue;
+    }
+    if (raw === "--allow-retracted") {
+      allowRetracted = true;
       continue;
     }
     if (raw === "--lookup-missing-doi") {
@@ -1316,15 +1575,16 @@ function parseVerifyArgs(rest) {
     help,
     target,
     strict,
-    options: { lookupMissingDoi, mailto, openalexApiKey, timeoutMs },
+    options: { allowRetracted, lookupMissingDoi, mailto, openalexApiKey, timeoutMs },
   };
 }
 
 function printUsage() {
   console.log(
-    "Usage: node verify-bib.cjs <file.bib|file.ris> [--strict] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]\n" +
-      "\nOpt-in online BibTeX (.bib) & RIS (.ris) verification (Crossref -> DataCite -> doi.org/doiRA; OpenAlex/Crossref title fallback for missing DOIs; offline duplicate key/DOI detection).\n" +
-      "Privacy: sends only .bib/.ris entry metadata (DOIs, reference titles, and author names — never manuscript prose) via HTTPS GET to allowlisted registries.\n" +
+    "Usage: node verify-bib.cjs <file.bib|file.ris | --doi <doi>> [--strict] [--allow-retracted] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]\n" +
+      "\nOpt-in online BibTeX (.bib), RIS (.ris), and single-DOI (--doi) verification (Crossref -> DataCite -> doi.org/doiRA; retraction & preprint-upgrade inspection; OpenAlex/Crossref/Europe PMC title fallback for missing DOIs; offline duplicate key/DOI detection).\n" +
+      "Retracted citations exit with code 1 by default unless --allow-retracted is passed.\n" +
+      "Privacy: sends only .bib/.ris entry metadata or the explicit --doi value (never manuscript prose) via HTTPS GET to allowlisted registries (api.crossref.org, api.datacite.org, doi.org, api.openalex.org, www.ebi.ac.uk).\n" +
       "API key: prefer the OPENALEX_API_KEY environment variable over --openalex-api-key (CLI flags may appear in process lists and shell history).\n" +
       "Never runs during offline manuscript-guard.cjs check."
   );
@@ -1341,6 +1601,9 @@ async function main() {
     const report = await verifyBibFile(parsed.target, parsed.options);
     console.log(JSON.stringify(report, null, 2));
 
+    if (report.summary && report.summary.retracted_work > 0 && !parsed.options.allowRetracted) {
+      process.exit(1);
+    }
     if (parsed.strict && (report.status === "FAIL" || report.status === "ERROR" || report.status === "NO_ENTRIES")) {
       process.exit(1);
     }

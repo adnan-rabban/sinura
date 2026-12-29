@@ -856,3 +856,208 @@ test("Fase 26 (R6): pathological 10k-record .ris, UTF-16 LE BOM decoding, and ma
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Fase 32: retraction detection catches Crossref is-retracted-by, updated-by, RETRACTED title, DataCite IsRetractedBy, and OpenAlex is_retracted with --allow-retracted override", async () => {
+  const bib = [
+    "@article{ret_rel, author={Smith, J.}, title={Flawed Trial Study}, year={2022}, doi={10.1000/ret.rel}}",
+    "@article{ret_upd, author={Doe, A.}, title={Questionable Biomarker Assay}, year={2021}, doi={10.1000/ret.upd}}",
+    "@article{ret_title, author={Lee, K.}, title={Synthetic Cell Signal}, year={2020}, doi={10.1000/ret.title}}",
+    "@misc{ret_dc, author={Kim, S.}, title={Withdrawn Preprint Dataset}, year={2023}, doi={10.48550/arXiv.2301.00099}}",
+    "@article{ret_oa, author={Patel, R.}, title={Retracted OpenAlex Entry}, year={2022}}",
+    "@article{clean_work, author={Putra, A.}, title={Reliable Validated Benchmark}, year={2024}, doi={10.1000/clean.1}}",
+  ].join("\n");
+
+  const mockFetch = async (url) => {
+    if (url.includes("10.1000%2Fret.rel")) {
+      return mockResponse(200, {
+        message: {
+          DOI: "10.1000/ret.rel",
+          title: ["Flawed Trial Study"],
+          issued: { "date-parts": [[2022]] },
+          author: [{ family: "Smith" }],
+          relation: { "is-retracted-by": [{ id: "10.1000/ret.notice.1", "id-type": "doi" }] },
+        },
+      });
+    }
+    if (url.includes("10.1000%2Fret.upd")) {
+      return mockResponse(200, {
+        message: {
+          DOI: "10.1000/ret.upd",
+          title: ["Questionable Biomarker Assay"],
+          issued: { "date-parts": [[2021]] },
+          author: [{ family: "Doe" }],
+          "updated-by": [{ type: "retraction", DOI: "10.1000/ret.notice.2" }],
+        },
+      });
+    }
+    if (url.includes("10.1000%2Fret.title")) {
+      return mockResponse(200, {
+        message: {
+          DOI: "10.1000/ret.title",
+          title: ["RETRACTED ARTICLE: Completely Changed Publisher Notice Title"],
+          issued: { "date-parts": [[2020]] },
+          author: [{ family: "Lee" }],
+        },
+      });
+    }
+    if (url.includes("api.datacite.org/dois/10.48550%2FarXiv.2301.00099")) {
+      return mockResponse(200, {
+        data: {
+          attributes: {
+            doi: "10.48550/arXiv.2301.00099",
+            titles: [{ title: "Withdrawn Preprint Dataset" }],
+            publicationYear: 2023,
+            creators: [{ familyName: "Kim" }],
+            relatedIdentifiers: [{ relationType: "IsRetractedBy", relatedIdentifier: "10.48550/arXiv.2301.00099.retract" }],
+          },
+        },
+      });
+    }
+    if (url.startsWith("https://api.openalex.org/works")) {
+      return mockResponse(200, {
+        results: [
+          {
+            display_name: "Retracted OpenAlex Entry",
+            doi: "https://doi.org/10.1000/ret.oa",
+            publication_year: 2022,
+            is_retracted: true,
+            authorships: [{ author: { display_name: "R. Patel" } }],
+          },
+        ],
+      });
+    }
+    if (url.includes("10.1000%2Fclean.1")) {
+      return mockResponse(200, {
+        message: {
+          DOI: "10.1000/clean.1",
+          title: ["Reliable Validated Benchmark"],
+          issued: { "date-parts": [[2024]] },
+          author: [{ family: "Putra" }],
+        },
+      });
+    }
+    return mockResponse(404, {});
+  };
+
+  const entries = verifyBib.parseBibEntries(bib, "retract.bib");
+  const failRep = await verifyBib.verifyBibEntries(entries, {
+    fetchImpl: mockFetch,
+    lookupMissingDoi: true,
+    openalexApiKey: "test-key",
+    delayMs: 0,
+  });
+  const byKey = Object.fromEntries(failRep.entries.map((e) => [e.key, e]));
+  assert.equal(failRep.status, "FAIL");
+  assert.equal(failRep.summary.retracted_work, 5);
+  assert.equal(byKey.ret_rel.status, "RETRACTED_WORK");
+  assert.equal(byKey.ret_rel.retraction_evidence.notice_doi, "10.1000/ret.notice.1");
+  assert.equal(byKey.ret_upd.status, "RETRACTED_WORK");
+  assert.equal(byKey.ret_upd.retraction_evidence.notice_doi, "10.1000/ret.notice.2");
+  assert.equal(byKey.ret_title.status, "RETRACTED_WORK", "RETRACTED_WORK must win over METADATA_MISMATCH");
+  assert.equal(byKey.ret_dc.status, "RETRACTED_WORK");
+  assert.equal(byKey.ret_dc.retraction_evidence.source, "datacite");
+  assert.equal(byKey.ret_oa.status, "RETRACTED_WORK");
+  assert.equal(byKey.ret_oa.retraction_evidence.source, "openalex");
+  assert.equal(byKey.clean_work.status, "VERIFIED");
+  assert.equal(byKey.clean_work.retraction_evidence, undefined);
+
+  // With --allow-retracted override: status downgrades to PASS-WITH-UNVERIFIED and marks retraction_allowed
+  const allowedRep = await verifyBib.verifyBibEntries(entries, {
+    fetchImpl: mockFetch,
+    lookupMissingDoi: true,
+    openalexApiKey: "test-key",
+    allowRetracted: true,
+    delayMs: 0,
+  });
+  assert.equal(allowedRep.status, "PASS-WITH-UNVERIFIED");
+  assert.equal(allowedRep.summary.retracted_work, 5);
+  assert.equal(allowedRep.entries[0].retraction_allowed, true);
+  assert.equal(verifyBib.parseVerifyArgs(["refs.bib", "--allow-retracted"]).options.allowRetracted, true);
+});
+
+test("Fase 32: preprint-to-published upgrade surfaces Crossref is-preprint-of and DataCite arXiv relatedIdentifiers without blocking VERIFIED", async () => {
+  const bib = [
+    "@misc{bio_pub, author={Chen, L.}, title={Single Cell Atlas Preprint}, year={2023}, doi={10.1101/2023.01.01.123456}}",
+    "@misc{arxiv_pub, author={Vaswani, A.}, title={Attention Is All You Need}, year={2017}, journal={arXiv preprint arXiv:1706.03762}}",
+    "@misc{arxiv_unpub, author={Surya, B.}, title={Fresh Unpublished Preprint}, year={2025}, note={arXiv:2501.09999v2}}",
+  ].join("\n");
+
+  const mockFetch = async (url) => {
+    if (url.includes("api.crossref.org/works/10.1101%2F2023.01.01.123456")) {
+      return mockResponse(200, {
+        message: {
+          DOI: "10.1101/2023.01.01.123456",
+          title: ["Single Cell Atlas Preprint"],
+          issued: { "date-parts": [[2023]] },
+          author: [{ family: "Chen" }],
+          relation: { "is-preprint-of": [{ id: "10.1038/s41586-024-00001-1", "id-type": "doi" }] },
+        },
+      });
+    }
+    if (url.includes("api.datacite.org/dois/10.48550%2FarXiv.1706.03762")) {
+      return mockResponse(200, {
+        data: {
+          attributes: {
+            doi: "10.48550/arXiv.1706.03762",
+            titles: [{ title: "Attention Is All You Need" }],
+            publicationYear: 2017,
+            creators: [{ familyName: "Vaswani" }],
+            relatedIdentifiers: [
+              { relationType: "IsVersionOf", relatedIdentifierType: "DOI", relatedIdentifier: "10.5555/3295222.3295349" },
+            ],
+          },
+        },
+      });
+    }
+    if (url.includes("api.datacite.org/dois/10.48550%2FarXiv.2501.09999")) {
+      return mockResponse(200, {
+        data: {
+          attributes: {
+            doi: "10.48550/arXiv.2501.09999",
+            titles: [{ title: "Fresh Unpublished Preprint" }],
+            publicationYear: 2025,
+            creators: [{ familyName: "Surya" }],
+          },
+        },
+      });
+    }
+    return mockResponse(404, {});
+  };
+
+  const report = await verifyBib.verifyBibEntries(verifyBib.parseBibEntries(bib, "preprints.bib"), {
+    fetchImpl: mockFetch,
+    delayMs: 0,
+  });
+  const byKey = Object.fromEntries(report.entries.map((e) => [e.key, e]));
+  assert.equal(report.status, "PASS");
+  assert.equal(report.summary.verified, 3);
+  assert.equal(byKey.bio_pub.status, "VERIFIED");
+  assert.deepEqual(byKey.bio_pub.published_version, { doi: "10.1038/s41586-024-00001-1", source: "crossref" });
+  assert.equal(byKey.arxiv_pub.status, "VERIFIED");
+  assert.equal(byKey.arxiv_pub.doi_source, "derived_arxiv_eprint");
+  assert.deepEqual(byKey.arxiv_pub.published_version, { doi: "10.5555/3295222.3295349", source: "datacite" });
+  assert.equal(byKey.arxiv_unpub.status, "VERIFIED");
+  assert.equal(byKey.arxiv_unpub.published_version, undefined);
+});
+
+test("Fase 32: Google Scholar arXiv fields derive canonical DOIs while rejecting bare numbers and non-arXiv repositories", () => {
+  const bib = [
+    "@article{gs_journal, author={A}, title={T}, year={2020}, journal={arXiv preprint arXiv:2002.05202}}",
+    "@misc{gs_howpub, author={A}, title={T}, year={2020}, howpublished={arXiv preprint arXiv:2002.05202v2}}",
+    "@article{gs_jtitle, author={A}, title={T}, year={2024}, journaltitle={arXiv:2412.06464}}",
+    "@misc{gs_note, author={A}, title={T}, year={2024}, note={Preprint arXiv:2412.06464v3}}",
+    "@misc{gs_note_url, author={A}, title={T}, year={2024}, note={See https://arxiv.org/abs/2412.06464v1}}",
+    "@misc{bare_num, author={A}, title={T}, year={2024}, note={Technical Report 2024.12345}}",
+    "@misc{hal_note, author={A}, title={T}, year={2024}, eprinttype={HAL}, note={See arXiv:2412.06464}}",
+  ].join("\n");
+
+  const entries = verifyBib.parseBibEntries(bib, "scholar.bib");
+  assert.equal(verifyBib.deriveArxivDoi(entries[0]), "10.48550/arXiv.2002.05202");
+  assert.equal(verifyBib.deriveArxivDoi(entries[1]), "10.48550/arXiv.2002.05202");
+  assert.equal(verifyBib.deriveArxivDoi(entries[2]), "10.48550/arXiv.2412.06464");
+  assert.equal(verifyBib.deriveArxivDoi(entries[3]), "10.48550/arXiv.2412.06464");
+  assert.equal(verifyBib.deriveArxivDoi(entries[4]), "10.48550/arXiv.2412.06464");
+  assert.equal(verifyBib.deriveArxivDoi(entries[5]), null, "Bare numeric report ID must not derive arXiv DOI");
+  assert.equal(verifyBib.deriveArxivDoi(entries[6]), null, "Explicit eprinttype=HAL must suppress arXiv note derivation");
+});
+
