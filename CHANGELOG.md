@@ -2,6 +2,14 @@
 
 All notable changes to `sinura` are documented in this file.
 
+## [1.5.0] - 2026-12-29
+
+### Added
+- **Retraction detection, preprint-to-published upgrades & Google Scholar `arXiv:` fields (`verify-bib.cjs`):** Inspects already-fetched Crossref (`relation["is-retracted-by"]`, `updated-by`, `update-to`, `RETRACTED:` titles), DataCite (`IsRetractedBy`), OpenAlex (`is_retracted`), and Europe PMC (`Retracted Publication`) payloads to flag retracted citations as `RETRACTED_WORK` (exiting non-zero by default unless `--allow-retracted` is passed). Surfaces peer-reviewed `published_version` advisories on verified preprints via both Crossref `is-preprint-of` and DataCite `relatedIdentifiers` (`IsVersionOf`/`IsPreviousVersionOf`/`IsPublishedIn`), and derives canonical `10.48550/arXiv.*` DOIs from Google Scholar `journal`, `journaltitle`, `howpublished`, and `note` fields while rejecting non-arXiv repositories (`HAL`).
+- **Single-DOI fast-path & keyless Europe PMC fallback (`verify-bib.cjs`, `cli/index.mjs`, `SECURITY.md`):** Added `npx sinura verify-bib --doi <doi>` to verify a single DOI directly without a temporary `.bib`/`.ris` file (returning metadata, retraction status, `published_version`, and `open_access_url` in JSON and `--pretty` modes), and added keyless **Europe PMC** (`www.ebi.ac.uk`, `resultType=core`, Lucene quote sanitization) as a biomedical fallback in `--lookup-missing-doi` after OpenAlex/Crossref under the existing similarity/year/author guards and SSRF host allowlist.
+- **Double-blind anonymization hygiene (`--blind-check`, `skills/sinura/scripts/blind-check.cjs`, `manuscript-guard.cjs`):** Added opt-in `--blind-check` (`ACA-35`) across `.md`, recursive `.tex` includes, `.txt`, `.qmd`, and `.docx` (body, headers/footers/footnotes, plus `docProps/core.xml` `<dc:creator>` / `<cp:lastModifiedBy>` under the shared 30 MB XML budget), flagging multiline LaTeX identity macros (`\author`, `\thanks`, `\affiliation`, `\orcid`, `\email`), non-anonymous emails/ORCID/repo URLs, unblinded Acknowledgments/Funding/`\begin{acks}`, and ID/EN self-identifying phrasing without echoing raw PII.
+- **Deterministic `manuscript_stats`, Markdown `[^N]` footnote parity & portable audit report (`--report`, `skills/sinura/scripts/report-writer.cjs`, `manuscript-guard.cjs`, `cli/index.mjs`):** Added `manuscript_stats` (`total_words`, `body_words_excl_refs`, `chars_with_spaces`, `chars_without_spaces`, and per-section word counts with LaTeX/Markdown syntax stripping) to `ledger` and `--report <file.md>`, added cross-file Markdown `[^id]` orphan/unused/duplicate footnote parity (`ACA-33`), and added symlink/path-escape/anti-overwrite guarded `--report <file.md>` Markdown export directly in CJS `report-writer.cjs`.
+
 ## [1.4.2] - 2026-12-28
 
 ### Fixed
