@@ -88,7 +88,11 @@ const PATTERNS = Object.freeze({
     /(?<!\\[a-zA-Z]+\*?)\[\s*(?:cite|data|method|spec|fig)(?:\s*:[^\]]*|[\s_-]*\d+[^\]]*)\](?![(\[:])/i,
     /(?<!\\[a-zA-Z]+\*?)\[\s*(?:CITE|DATA|METHOD|SPEC|FIG)\s*\](?![(\[:])/,
     /(?<!\\[a-zA-Z]+\*?)\[\s*(?:(?:INSERT|ISI|LENGKAPI|TAMBAHKAN)(?:\s*:[^\]]*|\s+[^\]]+)|BELUM\s+DIISI(?:\s*:[^\]]*|\s+[^\]]*)?)\](?![(\[:])/i,
+    /\blorem\s+ipsum\b/i,
+    /\bX{2,}\\?%/,
+    /(?<![A-Za-z0-9_$])<(?:(?:nama|insert|isi|your|campus|kampus|tanggal|judul|instansi|institusi|nim|nrp|prodi|fakultas)\b[^<>$=\r\n]{0,40}|(?:author|date|title)(?:\s+[^<>$=\r\n]{1,36}|[_-][A-Za-z0-9][^<>$=\r\n]{0,35}))>/i,
   ],
+  ACA_36_ZERO_WIDTH: /[\u200B\u2060]|(?<=[A-Za-z0-9])[\u200C\u200D]|[\u200C\u200D](?=[A-Za-z0-9])/,
   TODO_TOKEN: /\bTODO\b/g,
   TODO_SOFTWARE_NOUN:
     /^\s*[-–]?\s*(?:list|lists|app|apps|application|applications|item|items|task|tasks|board|boards|manager|tracker|widget|feature|module|mvc|example|template|demo)\b/i,
@@ -1236,6 +1240,17 @@ function scanNonstandardPlaceholders(unquotedLine, isTex, relName, lineNo, findi
       message: `Unresolved non-standard placeholder "${tm[0]}"; use the [DATA-01: ...] convention or fill it in.`,
     });
     break;
+  }
+  const zwm = probe.match(PATTERNS.ACA_36_ZERO_WIDTH);
+  if (zwm) {
+    const hex = `U+${zwm[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
+    findings.push({
+      file: relName,
+      line: lineNo,
+      rule: "ACA-36",
+      severity: "error",
+      message: `Invisible zero-width character (${hex}) detected; strip hidden copy-paste characters before submission.`,
+    });
   }
 }
 

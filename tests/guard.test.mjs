@@ -2448,3 +2448,68 @@ test("Fase 40: --blind-check detects huggingface.co & github.io leaks with path-
     );
   });
 });
+
+test("Fase 42: ACA-36 catches Lorem ipsum, XX%/XX\\%, angle-bracket placeholders, and zero-width chars without HTML/math/emoji false positives", () => {
+  withTempDir((dir) => {
+    const badMd = path.join(dir, "bad.md");
+    fs.writeFileSync(
+      badMd,
+      [
+        "Lorem ipsum dolor sit amet.",
+        "Akurasi mencapai XX% pada uji coba.",
+        "Penelitian dilakukan di <nama kampus>.",
+        "Ditulis oleh <author name>.",
+        "Metode me\u200Bnganalisis data dan kata\u2060uji serta a\u200Db.",
+      ].join("\n\n") + "\n",
+      "utf8"
+    );
+    const mdRes = runGuard(["check", badMd, "--final"]);
+    assert.equal(mdRes.status, 1);
+    const mdAca36 = mdRes.json.mechanical_findings.filter((f) => f.rule === "ACA-36");
+    assert.equal(mdAca36.length, 5, `Expected 5 ACA-36 findings, got: ${JSON.stringify(mdAca36)}`);
+    assert.ok(
+      mdAca36.some((f) => f.message.includes("U+200B")),
+      `Zero-width finding must print explicit hex codepoint: ${JSON.stringify(mdAca36)}`
+    );
+
+    // LaTeX escaped percent XX\% is also caught
+    const badTex = path.join(dir, "bad.tex");
+    fs.writeFileSync(
+      badTex,
+      "\\documentclass{article}\n\\begin{document}\nAkurasi mencapai XX\\% pada uji coba.\n\\end{document}\n",
+      "utf8"
+    );
+    const texRes = runGuard(["check", badTex, "--final"]);
+    assert.equal(texRes.status, 1);
+    assert.ok(texRes.json.mechanical_findings.some((f) => f.rule === "ACA-36"));
+
+    // Inline code, HTML <title>, inline math $x<date$, Roman XX, and Persian ZWNJ must pass cleanly
+    const okMd = path.join(dir, "ok.md");
+    fs.writeFileSync(
+      okMd,
+      [
+        "Contoh kode inline `Lorem ipsum`, `XX%`, `<nama kampus>`, dan `a\u200Bb` tetap aman.",
+        "<title>Bab 1</title> dan <title lang=\"en\">Chapter 1</title> adalah tag HTML sah.",
+        "Jika $x<date$ dan $y>0$, perkembangan Abad XX tetap konsisten.",
+        "Teks bahasa Persia می\u200Cخواهم menggunakan ZWNJ secara sah.",
+      ].join("\n\n") + "\n",
+      "utf8"
+    );
+    const okRes = runGuard(["check", okMd, "--final"]);
+    assert.equal(
+      okRes.status,
+      0,
+      `Safe HTML/math/code/Persian ZWNJ must not trigger findings: ${JSON.stringify(okRes.json?.mechanical_findings)}`
+    );
+
+    // Compound ZWJ emoji triggers ACA-27 only, NOT ACA-36 double-flagging
+    const emojiMd = path.join(dir, "emoji.md");
+    fs.writeFileSync(emojiMd, "Ilmuwan \u{1F468}\u200D\u{1F52C} meneliti sampel.\n", "utf8");
+    const emojiRes = runGuard(["check", emojiMd]);
+    assert.ok(emojiRes.json.mechanical_findings.some((f) => f.rule === "ACA-27"));
+    assert.ok(
+      !emojiRes.json.mechanical_findings.some((f) => f.rule === "ACA-36"),
+      `Compound emoji must not double-flag ACA-36: ${JSON.stringify(emojiRes.json?.mechanical_findings)}`
+    );
+  });
+});
