@@ -30,7 +30,8 @@ const ARXIV_URL_RE =
   /arxiv\.org\/(?:abs|pdf|html)\/(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Za-z]{2})?\/\d{7})(?:v\d+)?(?:\.pdf)?(?:[?#\s)\]}]|$)/i;
 const ARXIV_INLINE_RE = /\barxiv:\s*(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?\b/i;
 const PREPRINT_DOI_RE = /^10\.(?:48550\/arxiv\.|1101\/|2139\/ssrn\.|31219\/osf\.io|26434\/chemrxiv|20944\/preprints)/i;
-const RETRACTED_TITLE_RE = /^RETRACTED(?:\s+ARTICLE)?\s*:/i;
+const RETRACTED_TITLE_RE = /^(?:RETRACTED(?:\s+ARTICLE)?|WITHDRAWN(?:\s+ARTICLE)?)\s*:/i;
+const CONCERN_TITLE_RE = /^EXPRESSION\s+OF\s+CONCERN\s*:/i;
 
 function stripLatex(raw) {
   if (!raw) return "";
@@ -115,6 +116,14 @@ function splitTopLevelAnd(authorField) {
   return parts;
 }
 
+function cleanAuthorChars(raw) {
+  return normalizeAsciiText(raw)
+    .replace(/(?<=[a-z])['\u2019\u02bc](?=[a-z])/g, "")
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function extractSurnameFromSingleAuthor(rawAuthor) {
   const trimmed = String(rawAuthor || "").trim();
   if (!trimmed) return "";
@@ -132,21 +141,15 @@ function extractSurnameFromSingleAuthor(rawAuthor) {
       }
     }
     if (wrapsAll) {
-      return normalizeAsciiText(trimmed).replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+      return cleanAuthorChars(trimmed).replace(/-/g, " ").replace(/\s+/g, " ").trim();
     }
   }
 
   const clean = normalizeAsciiText(trimmed);
   if (clean.includes(",")) {
-    return clean
-      .split(",")[0]
-      .replace(/[^a-z0-9\s-]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+    return cleanAuthorChars(clean.split(",")[0]);
   }
-  const tokens = clean
-    .replace(/[^a-z0-9\s-]/g, " ")
-    .trim()
+  const tokens = cleanAuthorChars(trimmed)
     .split(/\s+/)
     .filter(Boolean);
   if (tokens.length === 0) return "";
@@ -166,35 +169,81 @@ function extractAllAuthorSurnames(authorField) {
     .filter(Boolean);
 }
 
+const AUTHOR_SUFFIX_RE = /^(?:jr|sr|ii|iii|iv|phd|md)$/i;
+
+function normalizeRemoteAuthor(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (s.includes(",")) {
+    return extractSurnameFromSingleAuthor(s);
+  }
+  return cleanAuthorChars(s);
+}
+
+function authorTokenMatches(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const compactA = a.replace(/[\s-]+/g, "");
+  const compactB = b.replace(/[\s-]+/g, "");
+  if (compactA.length >= 4 && compactA === compactB) return true;
+  const lastA = a.split(/[\s-]+/).pop();
+  const lastB = b.split(/[\s-]+/).pop();
+  if (lastA && lastB && lastA.length >= 2 && lastA === lastB) return true;
+  if (b.includes("-")) {
+    const hyphenParts = b.split("-").filter((p) => p.length >= 3);
+    if (hyphenParts.some((p) => p === a || (lastA && lastA.length >= 3 && p === lastA))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function authorsMatch(localAuthorField, remoteSurnames) {
   if (!localAuthorField || !Array.isArray(remoteSurnames) || remoteSurnames.length === 0) {
     return true;
   }
   const localFirst = extractFirstAuthorSurname(localAuthorField);
   if (!localFirst) return true;
-  const remoteNorm = remoteSurnames
-    .map((r) => normalizeAsciiText(r).replace(/[^a-z0-9\s-]/g, " ").replace(/\s+/g, " ").trim())
-    .filter(Boolean);
+  const remoteNorm = remoteSurnames.map(normalizeRemoteAuthor).filter(Boolean);
   if (remoteNorm.length === 0) return true;
 
-  const tokenMatches = (a, b) => {
-    if (!a || !b) return false;
-    if (a === b) return true;
-    const lastA = a.split(/[\s-]+/).pop();
-    const lastB = b.split(/[\s-]+/).pop();
-    return Boolean(lastA && lastB && lastA.length >= 2 && lastA === lastB);
-  };
+  if (authorTokenMatches(localFirst, remoteNorm[0])) return true;
+  if (remoteNorm.some((r) => authorTokenMatches(localFirst, r))) return true;
 
-  if (tokenMatches(localFirst, remoteNorm[0])) return true;
-  if (remoteNorm.some((r) => tokenMatches(localFirst, r))) return true;
+  // Fallback for Indonesian / East Asian name-order inversions (e.g. "Budi Santoso" vs "Budi, Santoso", "Wu Lei" vs "Wu")
+  const localTokens = cleanAuthorChars(splitTopLevelAnd(localAuthorField)[0] || "")
+    .split(/[\s-]+/)
+    .filter((t) => t.length >= 2 && !AUTHOR_SUFFIX_RE.test(t));
+  return localTokens.some((tok) => remoteNorm.some((r) => authorTokenMatches(tok, r)));
+}
 
-  // Fallback for Indonesian name-order inversions (e.g. "Budi Santoso" vs "Budi, Santoso")
-  const localTokens = normalizeAsciiText(splitTopLevelAnd(localAuthorField)[0] || "")
-    .replace(/[^a-z0-9\s-]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter((t) => t.length >= 3);
-  return localTokens.some((tok) => remoteNorm.some((r) => tokenMatches(tok, r)));
+function findMissingCoauthors(localAuthorField, remoteSurnames) {
+  if (!localAuthorField || !Array.isArray(remoteSurnames) || remoteSurnames.length < 2) {
+    return [];
+  }
+  const localParts = splitTopLevelAnd(localAuthorField)
+    .map((p) => p.trim())
+    .filter((p) => p && !/^(?:others|et\s+al\.?|dkk\.?)$/i.test(p));
+  if (localParts.length < 2 || localParts.length > 5) {
+    return [];
+  }
+  const remoteNorm = remoteSurnames.map(normalizeRemoteAuthor).filter(Boolean);
+  if (remoteNorm.length < 2) return [];
+
+  const missing = [];
+  for (let i = 1; i < localParts.length; i += 1) {
+    const surname = extractSurnameFromSingleAuthor(localParts[i]);
+    if (!surname) continue;
+    if (remoteNorm.some((r) => authorTokenMatches(surname, r))) continue;
+    const partTokens = cleanAuthorChars(localParts[i])
+      .split(/[\s-]+/)
+      .filter((t) => t.length >= 2 && !AUTHOR_SUFFIX_RE.test(t));
+    const matchedInversion = partTokens.some((tok) => remoteNorm.some((r) => authorTokenMatches(tok, r)));
+    if (!matchedInversion) {
+      missing.push(surname);
+    }
+  }
+  return missing;
 }
 
 function deriveArxivDoi(entry) {
@@ -748,7 +797,7 @@ function extractCrossrefRetraction(msg, title) {
   }
   if (Array.isArray(msg["updated-by"])) {
     const hit = msg["updated-by"].find(
-      (u) => u && /retract/i.test(`${u.type || ""} ${u.label || ""}`)
+      (u) => u && /retract|withdr[ae]w/i.test(`${u.type || ""} ${u.label || ""}`)
     );
     if (hit) {
       const normNotice = hit.DOI ? normalizeDoi(hit.DOI) : null;
@@ -761,7 +810,7 @@ function extractCrossrefRetraction(msg, title) {
   }
   if (Array.isArray(msg["update-to"])) {
     const hit = msg["update-to"].find(
-      (u) => u && /retract/i.test(`${u.type || ""} ${u.label || ""}`)
+      (u) => u && /retract|withdr[ae]w/i.test(`${u.type || ""} ${u.label || ""}`)
     );
     if (hit) {
       const normTarget = hit.DOI ? normalizeDoi(hit.DOI) : null;
@@ -769,15 +818,50 @@ function extractCrossrefRetraction(msg, title) {
         source: "crossref",
         notice_doi: msg.DOI || null,
         target_doi: normTarget && normTarget.valid ? normTarget.normalized : hit.DOI ? String(hit.DOI) : null,
-        reason: `Cited DOI is a Crossref retraction notice (${hit.type || hit.label || "retraction"})`,
+        reason: `Cited DOI is a Crossref retraction/withdrawal notice (${hit.type || hit.label || "retraction"})`,
       };
     }
   }
   if (RETRACTED_TITLE_RE.test(String(title || "").trim())) {
+    const isWithdrawn = /^WITHDRAWN/i.test(String(title || "").trim());
     return {
       source: "crossref",
       notice_doi: null,
-      reason: "Title carries RETRACTED prefix",
+      reason: isWithdrawn ? "Title carries WITHDRAWN prefix" : "Title carries RETRACTED prefix",
+    };
+  }
+  return null;
+}
+
+function extractCrossrefConcern(msg, title) {
+  const rel = msg && msg.relation ? msg.relation : null;
+  if (rel && Array.isArray(rel["has-expression-of-concern"]) && rel["has-expression-of-concern"].length > 0) {
+    const first = rel["has-expression-of-concern"].find((r) => r && r.id) || rel["has-expression-of-concern"][0];
+    const normNotice = first && first.id ? normalizeDoi(first.id) : null;
+    return {
+      source: "crossref",
+      notice_doi: normNotice && normNotice.valid ? normNotice.normalized : first && first.id ? String(first.id) : null,
+      reason: "Crossref relation has-expression-of-concern",
+    };
+  }
+  if (Array.isArray(msg["updated-by"])) {
+    const hit = msg["updated-by"].find(
+      (u) => u && /expression[ _-]of[ _-]concern/i.test(`${u.type || ""} ${u.label || ""}`)
+    );
+    if (hit) {
+      const normNotice = hit.DOI ? normalizeDoi(hit.DOI) : null;
+      return {
+        source: "crossref",
+        notice_doi: normNotice && normNotice.valid ? normNotice.normalized : hit.DOI ? String(hit.DOI) : null,
+        reason: `Crossref updated-by (${hit.type || hit.label || "expression_of_concern"})`,
+      };
+    }
+  }
+  if (CONCERN_TITLE_RE.test(String(title || "").trim())) {
+    return {
+      source: "crossref",
+      notice_doi: null,
+      reason: "Title carries Expression of Concern prefix",
     };
   }
   return null;
@@ -813,6 +897,7 @@ function extractCrossrefMetadata(data) {
     ? msg.author.map((a) => a.family || a.name || a.literal || "").filter(Boolean)
     : [];
   const retraction = extractCrossrefRetraction(msg, title);
+  const concern = retraction ? null : extractCrossrefConcern(msg, title);
   const publishedVersion = extractCrossrefPublishedVersion(msg);
   let openAccessUrl = null;
   if (Array.isArray(msg.link)) {
@@ -829,6 +914,7 @@ function extractCrossrefMetadata(data) {
     years: [...new Set(years)],
     authors,
     retraction,
+    concern,
     publishedVersion,
     openAccessUrl,
   };
@@ -937,6 +1023,13 @@ function compareEntryWithRemote(entry, remote, { doiSource = null } = {}) {
     mismatches.push(
       `Author mismatch (local first surname: "${extractFirstAuthorSurname(entry.author)}", remote: "${remote.authors.slice(0, 3).join(", ")}")`
     );
+  } else {
+    const missingCoauthors = findMissingCoauthors(entry.author, remote.authors);
+    if (missingCoauthors.length > 0) {
+      mismatches.push(
+        `Co-author mismatch (unmatched local surname(s): "${missingCoauthors.join(", ")}", remote: "${remote.authors.slice(0, 5).join(", ")}")`
+      );
+    }
   }
 
   let yearMatched = true;
@@ -990,7 +1083,7 @@ function compareEntryWithRemote(entry, remote, { doiSource = null } = {}) {
   }
 
   if (mismatches.length > 0 || !yearMatched) {
-    return {
+    const mismatchRes = {
       status: "METADATA_MISMATCH",
       registry: remote.source,
       title_similarity: titleSim,
@@ -1000,10 +1093,19 @@ function compareEntryWithRemote(entry, remote, { doiSource = null } = {}) {
       issues: mismatches,
       notes,
     };
+    if (remote.concern) {
+      mismatchRes.concern_evidence = remote.concern;
+      mismatchRes.notes.push("Publisher issued an expression of concern; read the notice before citing.");
+    }
+    return mismatchRes;
+  }
+
+  if (remote.concern) {
+    notes.push("Publisher issued an expression of concern; read the notice before citing.");
   }
 
   const verified = {
-    status: "VERIFIED",
+    status: remote.concern ? "EXPRESSION_OF_CONCERN" : "VERIFIED",
     registry: remote.source,
     title_similarity: titleSim,
     remote_title: remote.title,
@@ -1011,6 +1113,9 @@ function compareEntryWithRemote(entry, remote, { doiSource = null } = {}) {
     remote_first_author: remote.authors[0] || null,
     notes,
   };
+  if (remote.concern) {
+    verified.concern_evidence = remote.concern;
+  }
   if (remote.openAccessUrl) {
     verified.open_access_url = remote.openAccessUrl;
   }
@@ -1091,6 +1196,12 @@ function extractEuropePmcCandidate(item) {
   const retraction = isRetracted
     ? { source: "europe_pmc", notice_doi: null, reason: "Europe PMC pubType Retracted Publication" }
     : null;
+  const isConcern =
+    !retraction &&
+    (pubTypes.some((pt) => /expression\s+of\s+concern/i.test(String(pt || ""))) || CONCERN_TITLE_RE.test(title));
+  const concern = isConcern
+    ? { source: "europe_pmc", notice_doi: null, reason: "Europe PMC pubType Expression of Concern" }
+    : null;
 
   let openAccessUrl = null;
   if (item.isOpenAccess === "Y" && item.pmcid) {
@@ -1102,7 +1213,7 @@ function extractEuropePmcCandidate(item) {
     if (oaLink) openAccessUrl = oaLink.url;
   }
 
-  return { source: "europe_pmc", doi, title, years, authors, retraction, openAccessUrl };
+  return { source: "europe_pmc", doi, title, years, authors, retraction, concern, openAccessUrl };
 }
 
 function isHighConfidenceCandidate(entry, cand, sim) {
@@ -1219,6 +1330,18 @@ async function lookupMissingDoiCandidate(entry, ctx) {
           notes: ["Matched Crossref record is marked retracted; do not cite without acknowledging retraction."],
         };
       }
+      if (cand.concern) {
+        return {
+          status: "EXPRESSION_OF_CONCERN",
+          registry: "crossref",
+          title_similarity: Number(sim.toFixed(3)),
+          suggested_doi: cand.doi || null,
+          remote_title: cand.title,
+          remote_years: cand.years,
+          concern_evidence: cand.concern,
+          notes: ["Matched Crossref record has an expression of concern; read the notice before citing."],
+        };
+      }
       return {
         status: "SUGGESTED_MATCH",
         registry: "crossref",
@@ -1261,6 +1384,18 @@ async function lookupMissingDoiCandidate(entry, ctx) {
               remote_years: cand.years,
               retraction_evidence: cand.retraction,
               notes: ["Matched Europe PMC record is marked retracted; do not cite without acknowledging retraction."],
+            };
+          }
+          if (cand.concern) {
+            return {
+              status: "EXPRESSION_OF_CONCERN",
+              registry: "europe_pmc",
+              title_similarity: Number(sim.toFixed(3)),
+              suggested_doi: cand.doi || null,
+              remote_title: cand.title,
+              remote_years: cand.years,
+              concern_evidence: cand.concern,
+              notes: ["Matched Europe PMC record has an expression of concern; read the notice before citing."],
             };
           }
           const matched = {
@@ -1509,6 +1644,7 @@ async function verifyBibEntries(entries, options = {}) {
     verified: 0,
     verified_other_ra: 0,
     retracted_work: 0,
+    expression_of_concern: 0,
     metadata_mismatch: 0,
     doi_not_found: 0,
     invalid_doi_format: 0,
@@ -1543,6 +1679,7 @@ async function verifyBibEntries(entries, options = {}) {
     summary.suggested_match > 0 ||
     summary.skipped_placeholder > 0 ||
     summary.verified_other_ra > 0 ||
+    summary.expression_of_concern > 0 ||
     summary.duplicate_keys > 0 ||
     summary.duplicate_dois > 0 ||
     (summary.retracted_work > 0 && allowRetracted)
@@ -1748,6 +1885,7 @@ module.exports = {
   extractAllAuthorSurnames,
   extractEuropePmcCandidate,
   extractFirstAuthorSurname,
+  findMissingCoauthors,
   isHighConfidenceCandidate,
   normalizeDoi,
   parseBibEntries,

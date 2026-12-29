@@ -555,6 +555,9 @@ function renderPrettyVerifyBibReport(result, palette) {
     `${sym.warn}  Issues         ${palette.fg(String((s.doi_not_found ?? 0) + (s.metadata_mismatch ?? 0) + (s.invalid_doi_format ?? 0) + (s.retracted_work ?? 0)))}${s.network_error || s.rate_limited ? palette.muted(` (${(s.network_error ?? 0) + (s.rate_limited ?? 0)} network/rate)`) : ""}`,
     `${sym.done}  Unverified     ${palette.fg(String((s.unverified_no_doi ?? 0) + (s.suggested_match ?? 0) + (s.skipped_placeholder ?? 0)))}`,
   ];
+  if (s.expression_of_concern > 0) {
+    lines.push(`${sym.warn}  Concern        ${palette.boldFg(`${s.expression_of_concern} work(s) with an expression of concern`)}`);
+  }
   if (s.retracted_work > 0) {
     lines.push(`${sym.warn}  Retracted      ${palette.boldFg(`${s.retracted_work} work(s) flagged RETRACTED`)}`);
   }
@@ -589,6 +592,10 @@ function renderPrettyVerifyBibReport(result, palette) {
         const reason = e.retraction_evidence?.reason || "Retracted publication";
         const notice = e.retraction_evidence?.notice_doi ? ` (notice: ${e.retraction_evidence.notice_doi})` : "";
         detail = `RETRACTED: ${reason}${notice}${e.retraction_allowed ? " [allowed]" : ""}`;
+      } else if (e.status === "EXPRESSION_OF_CONCERN") {
+        const reason = e.concern_evidence?.reason || "Expression of concern";
+        const notice = e.concern_evidence?.notice_doi ? ` (notice: ${e.concern_evidence.notice_doi})` : "";
+        detail = `EXPRESSION OF CONCERN: ${reason}${notice}`;
       } else if (e.issues && e.issues.length > 0) {
         detail = e.issues[0];
       } else if (e.suggested_doi) {

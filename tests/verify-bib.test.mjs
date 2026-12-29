@@ -1203,3 +1203,171 @@ test("Fase 33: keyless Europe PMC fallback finds biomedical DOIs, handles Surnam
     /non-allowlisted host/
   );
 });
+
+test("Fase 38: Crossref withdrawals fail as RETRACTED_WORK and expressions of concern surface concern_evidence across Crossref and Europe PMC", async () => {
+  const bib = [
+    "@article{w_upd, title={Sparse Attention in Clinical Triage}, author={Chen, Li}, year={2025}, doi={10.1000/w.upd}}",
+    "@article{w_title, title={Early Assay Study}, author={Chen, Li}, year={2024}, doi={10.1000/w.title}}",
+    "@article{eoc_cr, title={Clinical Cohort Analysis}, author={Putra, A.}, year={2024}, doi={10.1000/eoc.1}}",
+    "@article{eoc_epmc, title={Biomarker Panel Inquiry Study}, author={Tanaka, H.}, year={2023}}",
+  ].join("\n");
+
+  const mockFetch = async (url) => {
+    if (url.includes("10.1000%2Fw.upd")) {
+      return mockResponse(200, {
+        message: {
+          DOI: "10.1000/w.upd",
+          title: ["Sparse Attention in Clinical Triage"],
+          issued: { "date-parts": [[2025]] },
+          author: [{ family: "Chen" }],
+          "updated-by": [{ type: "withdrawal", DOI: "10.1000/w.notice.1" }],
+        },
+      });
+    }
+    if (url.includes("10.1000%2Fw.title")) {
+      return mockResponse(200, {
+        message: {
+          DOI: "10.1000/w.title",
+          title: ["WITHDRAWN: Early Assay Study"],
+          issued: { "date-parts": [[2024]] },
+          author: [{ family: "Chen" }],
+        },
+      });
+    }
+    if (url.includes("10.1000%2Feoc.1")) {
+      return mockResponse(200, {
+        message: {
+          DOI: "10.1000/eoc.1",
+          title: ["Clinical Cohort Analysis"],
+          issued: { "date-parts": [[2024]] },
+          author: [{ family: "Putra" }],
+          "updated-by": [{ type: "expression_of_concern", DOI: "10.1000/eoc.notice.1" }],
+        },
+      });
+    }
+    if (url.startsWith("https://api.crossref.org/works?query.bibliographic=")) {
+      return mockResponse(200, { message: { items: [] } });
+    }
+    if (url.startsWith("https://www.ebi.ac.uk/europepmc/webservices/rest/search")) {
+      return mockResponse(200, {
+        resultList: {
+          result: [
+            {
+              title: "Biomarker Panel Inquiry Study",
+              doi: "10.1016/j.bio.2023.88",
+              pubYear: "2023",
+              authorList: { author: [{ lastName: "Tanaka" }] },
+              pubTypeList: { pubType: ["Journal Article", "Expression of Concern"] },
+            },
+          ],
+        },
+      });
+    }
+    return mockResponse(404, {});
+  };
+
+  const entries = verifyBib.parseBibEntries(bib, "concern.bib");
+  const fullRep = await verifyBib.verifyBibEntries(entries, {
+    fetchImpl: mockFetch,
+    lookupMissingDoi: true,
+    openalexApiKey: "",
+    delayMs: 0,
+  });
+  const byKey = Object.fromEntries(fullRep.entries.map((e) => [e.key, e]));
+  assert.equal(fullRep.status, "FAIL", "Withdrawal entries must fail overall status");
+  assert.equal(fullRep.summary.retracted_work, 2);
+  assert.equal(fullRep.summary.expression_of_concern, 2);
+  assert.equal(byKey.w_upd.status, "RETRACTED_WORK");
+  assert.equal(byKey.w_upd.retraction_evidence.notice_doi, "10.1000/w.notice.1");
+  assert.equal(byKey.w_title.status, "RETRACTED_WORK");
+  assert.equal(byKey.eoc_cr.status, "EXPRESSION_OF_CONCERN");
+  assert.equal(byKey.eoc_cr.concern_evidence.notice_doi, "10.1000/eoc.notice.1");
+  assert.equal(byKey.eoc_epmc.status, "EXPRESSION_OF_CONCERN");
+  assert.equal(byKey.eoc_epmc.concern_evidence.source, "europe_pmc");
+
+  // Expression of concern alone yields PASS-WITH-UNVERIFIED (non-blocking advisory)
+  const eocOnly = await verifyBib.verifyBibEntries([entries[2]], { fetchImpl: mockFetch, delayMs: 0 });
+  assert.equal(eocOnly.status, "PASS-WITH-UNVERIFIED");
+  assert.equal(eocOnly.summary.expression_of_concern, 1);
+});
+
+test("Fase 41: verify-bib flags fabricated co-authors while avoiding false positives on DataCite commas, 2-letter surnames, and compound names", async () => {
+  const runCrossref = (bib, remoteAuthors) =>
+    verifyBib.verifyBibEntries(verifyBib.parseBibEntries(bib, "coauthor.bib"), {
+      delayMs: 0,
+      fetchImpl: async () =>
+        mockResponse(200, {
+          message: {
+            DOI: "10.1000/co.1",
+            title: ["Sparse Attention in Clinical Triage"],
+            issued: { "date-parts": [[2025]] },
+            author: remoteAuthors,
+          },
+        }),
+    });
+
+  // 1. Fabricated second co-author triggers METADATA_MISMATCH -> FAIL
+  const fakeBib =
+    "@article{a,title={Sparse Attention in Clinical Triage},author={Chen, Li and Park, Min},year={2025},doi={10.1000/co.1}}";
+  const fakeRes = await runCrossref(fakeBib, [{ family: "Chen" }, { family: "Miller" }]);
+  assert.equal(fakeRes.entries[0].status, "METADATA_MISMATCH");
+  assert.equal(fakeRes.status, "FAIL");
+  assert.match(fakeRes.entries[0].issues.join(" "), /Co-author mismatch.*park/i);
+
+  // 2. Valid co-authors verify cleanly
+  const validRes = await runCrossref(fakeBib, [{ family: "Chen" }, { family: "Park" }]);
+  assert.equal(validRes.entries[0].status, "VERIFIED");
+  assert.equal(validRes.status, "PASS");
+
+  // 3. DataCite comma-formatted creator.name without familyName (e.g. "Park, Min") must NOT false-positive
+  const dcBib =
+    "@article{dc,title={Sparse Attention in Clinical Triage},author={Chen, Li and Park, Min},year={2025},doi={10.48550/arXiv.2501.00001}}";
+  const dcRes = await verifyBib.verifyBibEntries(verifyBib.parseBibEntries(dcBib, "dc.bib"), {
+    delayMs: 0,
+    fetchImpl: async (url) => {
+      if (url.includes("api.crossref.org")) return mockResponse(404, {});
+      return mockResponse(200, {
+        data: {
+          attributes: {
+            doi: "10.48550/arXiv.2501.00001",
+            titles: [{ title: "Sparse Attention in Clinical Triage" }],
+            publicationYear: 2025,
+            creators: [{ name: "Chen, Li" }, { name: "Park, Min" }],
+          },
+        },
+      });
+    },
+  });
+  assert.equal(dcRes.entries[0].status, "VERIFIED");
+
+  // 4. East Asian 2-letter surname inversion ("Wu Lei") + apostrophe/hyphenated/compound co-authors
+  const intlBib =
+    "@article{intl,title={Sparse Attention in Clinical Triage},author={Chen Wei and Wu Lei and Sean O'Brien and Tariq Al-Mansoor and Maria Garcia-Lopez},year={2025},doi={10.1000/co.1}}";
+  const intlRes = await runCrossref(intlBib, [
+    { family: "Chen" },
+    { family: "Wu" },
+    { family: "OBrien" },
+    { family: "Almansoor" },
+    { family: "Garcia" },
+  ]);
+  assert.equal(intlRes.entries[0].status, "VERIFIED");
+
+  // 5. Trailing "and others": real prefix passes, fabricated co-author before "others" still fails
+  const othersOk = await runCrossref(
+    "@article{o1,title={Sparse Attention in Clinical Triage},author={Chen, Li and Park, Min and others},year={2025},doi={10.1000/co.1}}",
+    [{ family: "Chen" }, { family: "Park" }, { family: "Kim" }]
+  );
+  assert.equal(othersOk.entries[0].status, "VERIFIED");
+
+  const othersFake = await runCrossref(
+    "@article{o2,title={Sparse Attention in Clinical Triage},author={Chen, Li and Ghost, Fake and others},year={2025},doi={10.1000/co.1}}",
+    [{ family: "Chen" }, { family: "Park" }, { family: "Kim" }]
+  );
+  assert.equal(othersFake.entries[0].status, "METADATA_MISMATCH");
+
+  // 6. >5 local authors are conservatively skipped to avoid consortium false positives
+  const sixLocal =
+    "@article{six,title={Sparse Attention in Clinical Triage},author={Chen, A and B, B and C, C and D, D and E, E and F, F},year={2025},doi={10.1000/co.1}}";
+  const sixRes = await runCrossref(sixLocal, [{ family: "Chen" }, { family: "Other" }]);
+  assert.equal(sixRes.entries[0].status, "VERIFIED");
+});
