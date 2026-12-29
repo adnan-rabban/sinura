@@ -2513,3 +2513,113 @@ test("Fase 42: ACA-36 catches Lorem ipsum, XX%/XX\\%, angle-bracket placeholders
     );
   });
 });
+
+test("Fase 43: expanded ACA-30 EYD V / KBBI VI watchlist catches non-standard forms under --lang id while exempting quotes, code, inflected words, and asset paths", () => {
+  withTempDir((dir) => {
+    const flawedMd = path.join(dir, "eyd-flawed.md");
+    fs.writeFileSync(
+      flawedMd,
+      [
+        "# Evaluasi Sistem",
+        "",
+        "Pengujian efektifitas kuisioner menunjukkan aktifitas yang memengaruhi subyektif hasil.",
+        "Standarisasi metoda dan model linier mempengaruhi presentase disini serta diatas tabel.",
+        "Hasil dirubah berdasarkan diagnosa dan hirarki data pada tahap ujicoba kerjasama diantara unit tanpa ijin.",
+        "Peneliti menterjemahkan panduan, mensukseskan evaluasi, dan mengkonsumsi log secara detil serta sekedar konkrit.",
+        'Kutipan langsung "efektifitas dan kuisioner" tidak boleh memicu temuan.',
+        "Terima kasih atas dukungan tim; namun `efektifitas` dan `kuisioner` di kode harus diabaikan.",
+        "> Kutipan blok asli memuat kata efektifitas, hirarki, dan analisa yang tidak boleh diubah.",
+      ].join("\n") + "\n",
+      "utf8"
+    );
+
+    const badRes = runGuard(["check", flawedMd, "--lang", "id"]);
+    assert.equal(badRes.status, 0);
+    const aca30 = badRes.json.mechanical_findings.filter((f) => f.rule === "ACA-30");
+    const msgs = aca30.map((f) => f.message).join("\n");
+    for (const expected of [
+      "efektivitas",
+      "kuesioner",
+      "aktivitas",
+      "subjektif",
+      "standardisasi",
+      "metode",
+      "linear",
+      "memengaruhi",
+      "persentase",
+      "di sini",
+      "di atas",
+      "diubah",
+      "diagnosis",
+      "hierarki",
+      "uji coba",
+      "kerja sama",
+      "di antara",
+      "izin",
+      "menerjemahkan",
+      "menyukseskan",
+      "mengonsumsi",
+      "detail",
+      "sekadar",
+      "konkret",
+    ]) {
+      assert.ok(msgs.includes(expected), `expected ACA-30 suggestion "${expected}" in:\n${msgs}`);
+    }
+    // Lines 7, 8, and 9 (inline quote, inline code, blockquote) must emit 0 ACA-30 findings
+    assert.equal(
+      aca30.filter((f) => f.line >= 7).length,
+      0,
+      `Quotes, inline code, and blockquotes must not trigger ACA-30: ${JSON.stringify(aca30.filter((f) => f.line >= 7))}`
+    );
+
+    // Clean prose, valid inflected/derived forms, and Markdown image/link asset paths must yield 0 ACA-30 findings
+    const cleanMd = path.join(dir, "eyd-clean.md");
+    fs.writeFileSync(
+      cleanMd,
+      [
+        "# Evaluasi Sistem",
+        "",
+        "Pengujian efektivitas kuesioner dan model linear memengaruhi persentase hasil uji coba kerja sama di antara unit.",
+        "Standardisasi metode, hierarki diagnosis, detail jadwal, dan izin penelitian telah diverifikasi secara objektif.",
+        "Hambatan telah diatasi, berkas dibawa, pola didalami, peserta keluar ruangan, peneliti mengkaji dan mengkritik argumen.",
+        "Pertanggungjawaban dapat dipertanggungjawabkan, prototipe diujicobakan, dan proyek dikerjasamakan secara transparan.",
+        "Lihat ![Diagram Sistem](assets/hirarki-sistem.png) dan [Lampiran Instrumen](docs/form-kuisioner.pdf).",
+        "Token contoh seperti `efektifitas`, `kuisioner`, dan `disini` dalam kode tetap aman.",
+        "",
+        "```text",
+        "analisa efektifitas kuisioner disini diatas kerjasama",
+        "```",
+      ].join("\n") + "\n",
+      "utf8"
+    );
+    const cleanRes = runGuard(["check", cleanMd, "--lang", "id"]);
+    assert.equal(
+      cleanRes.json.mechanical_findings.filter((f) => f.rule === "ACA-30").length,
+      0,
+      `Clean EYD V prose, valid inflections, and asset paths must yield 0 ACA-30 findings: ${JSON.stringify(cleanRes.json?.mechanical_findings)}`
+    );
+
+    // LaTeX file paths in \includegraphics / \bibliography must not false-positive, while prose still flags
+    const texFp = path.join(dir, "bab.tex");
+    fs.writeFileSync(
+      texFp,
+      [
+        "\\documentclass{article}",
+        "\\begin{document}",
+        "\\includegraphics[width=0.8\\linewidth]{fig/hirarki-sistem.pdf}",
+        "Model linier dievaluasi secara objektif.",
+        "\\end{document}",
+      ].join("\n") + "\n",
+      "utf8"
+    );
+    const texRes = runGuard(["check", texFp, "--lang", "id"]);
+    const texAca30 = texRes.json.mechanical_findings.filter((f) => f.rule === "ACA-30");
+    assert.equal(texAca30.length, 1, `Expected only prose line 4 to flag in .tex, got: ${JSON.stringify(texAca30)}`);
+    assert.equal(texAca30[0].line, 4);
+    assert.match(texAca30[0].message, /linear/);
+
+    // Opt-in guard: without --lang id, Indonesian watchlist stays off
+    const defaultRes = runGuard(["check", flawedMd]);
+    assert.equal(defaultRes.json.mechanical_findings.filter((f) => f.rule === "ACA-30").length, 0);
+  });
+});

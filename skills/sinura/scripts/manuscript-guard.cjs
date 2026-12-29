@@ -56,6 +56,7 @@ const MAX_DOCX_SIDE_PARTS = 64;
 const PRIMARY_BIB_TYPES = new Set(["article", "inproceedings", "conference"]);
 
 const EYD_V_REPLACEMENTS = Object.freeze({
+  // Core academic entries
   analisa: "analisis",
   menganalisa: "menganalisis",
   resiko: "risiko",
@@ -68,6 +69,56 @@ const EYD_V_REPLACEMENTS = Object.freeze({
   disetiap: "di setiap",
   kedalam: "ke dalam",
   diantaranya: "di antaranya",
+  // KBBI VI -ivitas suffix & high-frequency scholarly loanwords
+  efektifitas: "efektivitas",
+  aktifitas: "aktivitas",
+  produktifitas: "produktivitas",
+  kreatifitas: "kreativitas",
+  objektifitas: "objektivitas",
+  subjektifitas: "subjektivitas",
+  subyektif: "subjektif",
+  obyektif: "objektif",
+  kuisioner: "kuesioner",
+  hirarki: "hierarki",
+  standarisasi: "standardisasi",
+  teoritis: "teoretis",
+  konkrit: "konkret",
+  frekwensi: "frekuensi",
+  diagnosa: "diagnosis",
+  linier: "linear",
+  presentase: "persentase",
+  prosentase: "persentase",
+  ekstrim: "ekstrem",
+  otentik: "autentik",
+  tehnik: "teknik",
+  katagori: "kategori",
+  jadual: "jadwal",
+  detil: "detail",
+  sekedar: "sekadar",
+  ijin: "izin",
+  perijinan: "perizinan",
+  // K-T-S-P consonant assimilation & morphology
+  dirubah: "diubah",
+  mempengaruhi: "memengaruhi",
+  menterjemahkan: "menerjemahkan",
+  mensukseskan: "menyukseskan",
+  mengkonsumsi: "mengonsumsi",
+  // Attached locative prepositions (di / ke)
+  disini: "di sini",
+  disitu: "di situ",
+  disana: "di sana",
+  diatas: "di atas",
+  dibawah: "di bawah",
+  didalam: "di dalam",
+  diluar: "di luar",
+  diantara: "di antara",
+  kesini: "ke sini",
+  kesana: "ke sana",
+  // Multi-word compounds written separately per EYD V
+  terimakasih: "terima kasih",
+  tanggungjawab: "tanggung jawab",
+  ujicoba: "uji coba",
+  kerjasama: "kerja sama",
 });
 
 const PATTERNS = Object.freeze({
@@ -117,8 +168,13 @@ const PATTERNS = Object.freeze({
     /\b(?:(?:para|kedua|ketiga|semua|seluruh|masing-masing|daftar|nama|kontribusi|biografi|profil|pedoman|petunjuk|panduan|hak\s+cipta)\s+penulis|penulis\s+(?:terdahulu|sebelumnya|lain|lainnya|korespondensi|pertama|kedua|ketiga|utama|buku|artikel|jurnal))\b/gi,
   ACA_26_SPACED_ENDASH: /(?:^|\s)\u2013(?:\s|$)/,
   ACA_27_EMOJI: /(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F)/u,
-  ACA_30_EYD_NONSTANDARD:
-    /\b(analisa|menganalisa|resiko|praktek|sistim|merubah|kwalitas|metoda|hipotesa|disetiap|kedalam|diantaranya)\b/gi,
+  ACA_30_EYD_NONSTANDARD: new RegExp(
+    `\\b(${Object.keys(EYD_V_REPLACEMENTS)
+      .sort((a, b) => b.length - a.length)
+      .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("|")})\\b`,
+    "gi"
+  ),
   ACA_32_STATIC_REF:
     /\b((?:tabel|gambar|persamaan|bagan|grafik)\s+(?:di\s+atas|di\s+bawah(?:\s+ini)?|berikut(?:\s+ini)?)|(?:the\s+)?(?:table|figure|equation|chart)\s+(?:above|below|shown\s+(?:above|below)))\b/i,
   ACA_32_OVERLEAF_UNBRACED_PLACEHOLDER: /^\[(CITE|DATA|METHOD|SPEC|FIG)-\d+/,
@@ -1052,6 +1108,20 @@ function stripCodeAndRefTokens(line, isTex) {
   return out;
 }
 
+function stripAssetAndLinkTargets(text, isTex) {
+  if (!text) return "";
+  if (isTex) {
+    let out = stripTexCommandWithGroups(text, /\\(?:import|subimport)\*?(?=\s*[\[{])/g, 2);
+    out = stripTexCommandWithGroups(
+      out,
+      /\\(?:includegraphics|input|include|subfile|bibliography|bibliographystyle|addbibresource|graphicspath)\*?(?=\s*[\[{])/g,
+      1
+    );
+    return out;
+  }
+  return text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+}
+
 function isTocAbstractValue(raw) {
   const t = String(raw || "").trim();
   if (!t) return true;
@@ -1674,10 +1744,11 @@ function scanProseHygieneLine(
     }
 
     if (checkIdEyd && proseProbe) {
+      const eydProbe = stripAssetAndLinkTargets(proseProbe, isTex);
       PATTERNS.ACA_30_EYD_NONSTANDARD.lastIndex = 0;
       const seenEyd = new Set();
       let em;
-      while ((em = PATTERNS.ACA_30_EYD_NONSTANDARD.exec(proseProbe)) !== null) {
+      while ((em = PATTERNS.ACA_30_EYD_NONSTANDARD.exec(eydProbe)) !== null) {
         const found = em[1];
         const key = found.toLowerCase();
         if (seenEyd.has(key)) continue;
@@ -2995,7 +3066,7 @@ function runLedger(targetPath) {
 
   return {
     tool: "sinura/manuscript-guard",
-    version: "1.5.1",
+    version: "1.6.0",
     files_scanned: agg.filesCount,
     manuscript_stats: agg.manuscriptStats,
     sections: agg.sections,
@@ -3203,6 +3274,18 @@ function runSelfTest() {
   const r13Id = scanText(f13Id, "bab1.md", ".md", { lang: "id" });
   assert(r13Id.findings.some((f) => f.rule === "ACA-23" && f.severity === "warning"), "should flag ACA-23 KBBI/cliche variants with severity");
   assert(r13Id.findings.some((f) => f.rule === "ACA-30" && f.message.includes("menganalisis")), "should flag EYD V watchlist under --lang id");
+
+  // Expanded EYD V / KBBI VI deterministic checks (ACA-30) & asset-path exemptions
+  const fEydBad = "Efektifitas kuisioner dan model linier diatas mempengaruhi presentase hasil ujicoba kerjasama diantara unit.\n";
+  const rEydBad = scanText(fEydBad, "eyd-bad.md", ".md", { lang: "id" });
+  const eydMsgs = rEydBad.findings.filter((f) => f.rule === "ACA-30").map((f) => f.message).join(" | ");
+  for (const expected of ["efektivitas", "kuesioner", "linear", "di atas", "memengaruhi", "persentase", "uji coba", "kerja sama", "di antara"]) {
+    assert(eydMsgs.includes(expected), `should flag EYD V replacement "${expected}"`);
+  }
+  const fEydClean =
+    "Efektivitas kuesioner dan model linear di atas memengaruhi persentase hasil uji coba kerja sama di antara unit. ![Diagram](assets/hirarki-sistem.png)\n";
+  const rEydClean = scanText(fEydClean, "eyd-clean.md", ".md", { lang: "id" });
+  assert(rEydClean.findings.filter((f) => f.rule === "ACA-30").length === 0, "clean KBBI VI / EYD V Indonesian text and image paths must produce 0 ACA-30 findings");
 
   // 14. Fase 14: non-standard placeholders (ACA-36), Pandoc citations & [@NEEDED_01], bare ABSTRAK, and anchored cosmic openers
   const r14 = scanText(
