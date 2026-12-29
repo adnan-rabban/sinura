@@ -17,6 +17,7 @@ const ALLOWED_HOSTS = new Set([
   "api.datacite.org",
   "doi.org",
   "api.openalex.org",
+  "www.ebi.ac.uk",
 ]);
 const DEFAULT_TIMEOUT_MS = 10000;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
@@ -1063,6 +1064,47 @@ function extractOpenAlexCandidate(work) {
   return { source: "openalex", doi: doiRaw, title, years, authors, retraction, publishedVersion, openAccessUrl };
 }
 
+function extractEuropePmcCandidate(item) {
+  if (!item) return null;
+  const title = String(item.title || "").replace(/<[^>]+>/g, "").trim();
+  const normDoi = item.doi ? normalizeDoi(item.doi) : null;
+  const doi = normDoi && normDoi.valid ? normDoi.normalized : "";
+  const parsedYear = Number.parseInt(String(item.pubYear || ""), 10);
+  const years = Number.isInteger(parsedYear) && parsedYear >= 1800 && parsedYear <= 2100 ? [parsedYear] : [];
+
+  let authors = [];
+  if (item.authorList && Array.isArray(item.authorList.author) && item.authorList.author.length > 0) {
+    authors = item.authorList.author
+      .map((a) => (a && (a.lastName || a.collectiveName || a.fullName)) || "")
+      .filter(Boolean);
+  } else if (typeof item.authorString === "string" && item.authorString.trim()) {
+    authors = item.authorString
+      .split(",")
+      .map((part) => part.trim().replace(/\.$/, "").replace(/\s+[A-Z]{1,4}$/, "").trim())
+      .filter(Boolean);
+  }
+
+  const pubTypes = item.pubTypeList && Array.isArray(item.pubTypeList.pubType) ? item.pubTypeList.pubType : [];
+  const isRetracted =
+    pubTypes.some((pt) => /retracted\s+publication/i.test(String(pt || ""))) ||
+    RETRACTED_TITLE_RE.test(title);
+  const retraction = isRetracted
+    ? { source: "europe_pmc", notice_doi: null, reason: "Europe PMC pubType Retracted Publication" }
+    : null;
+
+  let openAccessUrl = null;
+  if (item.isOpenAccess === "Y" && item.pmcid) {
+    openAccessUrl = `https://europepmc.org/article/PMC/${encodeURIComponent(String(item.pmcid).trim())}`;
+  } else if (item.fullTextUrlList && Array.isArray(item.fullTextUrlList.fullTextUrl)) {
+    const oaLink = item.fullTextUrlList.fullTextUrl.find(
+      (u) => u && typeof u.url === "string" && /^https:\/\//i.test(u.url) && /open/i.test(String(u.availability || ""))
+    );
+    if (oaLink) openAccessUrl = oaLink.url;
+  }
+
+  return { source: "europe_pmc", doi, title, years, authors, retraction, openAccessUrl };
+}
+
 function isHighConfidenceCandidate(entry, cand, sim) {
   if (!cand || typeof sim !== "number") return false;
   const hasBothYears = entry.year !== null && Array.isArray(cand.years) && cand.years.length > 0;
@@ -1190,6 +1232,52 @@ async function lookupMissingDoiCandidate(entry, ctx) {
             : "Candidate found via Crossref title search (pass --openalex-api-key or OPENALEX_API_KEY to query OpenAlex first); confirm manually before adding DOI.",
         ],
       };
+    }
+  }
+
+  // 3. Free keyless biomedical fallback via Europe PMC (www.ebi.ac.uk)
+  const cleanTitle = stripLatex(entry.title).replace(/["\\]/g, " ").replace(/\s+/g, " ").trim();
+  if (cleanTitle) {
+    const epmcUrl = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(`TITLE:"${cleanTitle}"`)}&format=json&resultType=core&pageSize=3`;
+    const epmcRes = await safeFetchJson(epmcUrl, {
+      fetchImpl: ctx.fetchImpl,
+      headers,
+      timeoutMs: ctx.timeoutMs,
+      maxBytes: ctx.maxBytes,
+    });
+    if (epmcRes.ok && epmcRes.data && epmcRes.data.resultList && Array.isArray(epmcRes.data.resultList.result)) {
+      for (const item of epmcRes.data.resultList.result) {
+        const cand = extractEuropePmcCandidate(item);
+        if (!cand || !cand.title) continue;
+        const sim = computeTitleSimilarity(entry.title, cand.title);
+        if (isHighConfidenceCandidate(entry, cand, sim)) {
+          if (cand.retraction) {
+            return {
+              status: "RETRACTED_WORK",
+              registry: "europe_pmc",
+              title_similarity: Number(sim.toFixed(3)),
+              suggested_doi: cand.doi || null,
+              remote_title: cand.title,
+              remote_years: cand.years,
+              retraction_evidence: cand.retraction,
+              notes: ["Matched Europe PMC record is marked retracted; do not cite without acknowledging retraction."],
+            };
+          }
+          const matched = {
+            status: "SUGGESTED_MATCH",
+            registry: "europe_pmc",
+            title_similarity: Number(sim.toFixed(3)),
+            suggested_doi: cand.doi || null,
+            remote_title: cand.title,
+            remote_years: cand.years,
+            notes: ["Candidate found via Europe PMC title fallback; confirm manually before adding DOI to .bib."],
+          };
+          if (cand.openAccessUrl) {
+            matched.open_access_url = cand.openAccessUrl;
+          }
+          return matched;
+        }
+      }
     }
   }
 
@@ -1499,8 +1587,32 @@ async function verifyBibFile(targetPath, options = {}) {
   return verifyBibEntries(entries, options);
 }
 
+async function verifySingleDoi(rawDoi, options = {}) {
+  const entry = {
+    key: "cli-doi",
+    type: "misc",
+    file: "<cli>",
+    line: 1,
+    title: "",
+    author: "",
+    year: null,
+    doi: String(rawDoi || "").trim(),
+    url: "",
+    eprint: "",
+    archivePrefix: "",
+    eprintType: "",
+    primaryClass: "",
+    howpublished: "",
+    journal: "",
+    journalTitle: "",
+    note: "",
+  };
+  return verifyBibEntries([entry], options);
+}
+
 function parseVerifyArgs(rest) {
   let target = null;
+  let doi = null;
   let strict = false;
   let allowRetracted = false;
   let lookupMissingDoi = false;
@@ -1544,7 +1656,11 @@ function parseVerifyArgs(rest) {
     const flag = eqIdx > 0 && raw.startsWith("--") ? raw.slice(0, eqIdx) : raw;
     const inlineVal = eqIdx > 0 && raw.startsWith("--") ? raw.slice(eqIdx + 1) : null;
 
-    if (flag === "--mailto") {
+    if (flag === "--doi") {
+      const { val, nextIdx } = takeValue(i, flag, inlineVal);
+      doi = val;
+      i = nextIdx;
+    } else if (flag === "--mailto") {
       const { val, nextIdx } = takeValue(i, flag, inlineVal);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
         throw new Error(`Invalid --mailto email "${val}".`);
@@ -1571,9 +1687,14 @@ function parseVerifyArgs(rest) {
     }
   }
 
+  if (doi && target) {
+    throw new Error("Cannot combine --doi with a file path; pass either <file.bib|file.ris> or --doi <doi>.");
+  }
+
   return {
     help,
     target,
+    doi,
     strict,
     options: { allowRetracted, lookupMissingDoi, mailto, openalexApiKey, timeoutMs },
   };
@@ -1593,12 +1714,14 @@ function printUsage() {
 async function main() {
   try {
     const parsed = parseVerifyArgs(process.argv.slice(2));
-    if (parsed.help || !parsed.target) {
+    if (parsed.help || (!parsed.target && !parsed.doi)) {
       printUsage();
       process.exit(parsed.help ? 0 : 1);
     }
 
-    const report = await verifyBibFile(parsed.target, parsed.options);
+    const report = parsed.doi
+      ? await verifySingleDoi(parsed.doi, parsed.options)
+      : await verifyBibFile(parsed.target, parsed.options);
     console.log(JSON.stringify(report, null, 2));
 
     if (report.summary && report.summary.retracted_work > 0 && !parsed.options.allowRetracted) {
@@ -1623,6 +1746,7 @@ module.exports = {
   deriveArxivDoi,
   detectDuplicates,
   extractAllAuthorSurnames,
+  extractEuropePmcCandidate,
   extractFirstAuthorSurname,
   isHighConfidenceCandidate,
   normalizeDoi,
@@ -1634,6 +1758,7 @@ module.exports = {
   stripLatex,
   verifyBibEntries,
   verifyBibFile,
+  verifySingleDoi,
 };
 
 if (require.main === module) {

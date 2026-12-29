@@ -515,3 +515,28 @@ test("Fase 25: --uninstall cleans managed and legacy pointer blocks safely while
     assert.match(fs.readFileSync(secret, "utf8"), /sinura:pointer:start/, "Outside symlink target must remain untouched");
   });
 });
+
+test("Fase 33: CLI verify-bib supports --doi single-DOI validation, --allow-retracted, and rejects combining --doi with file path", () => {
+  const rHelp = runCli(["verify-bib", "--help"]);
+  assert.equal(rHelp.status, 0);
+  assert.match(rHelp.stdout, /--doi <doi>/);
+  assert.match(rHelp.stdout, /--allow-retracted/);
+  assert.match(rHelp.stdout, /www\.ebi\.ac\.uk/);
+
+  // Malformed --doi fails cleanly offline in both --json and --pretty modes
+  const rBadJson = runCli(["verify-bib", "--doi", "invalid-doi-format", "--strict", "--json"]);
+  assert.equal(rBadJson.status, 1);
+  const parsed = JSON.parse(rBadJson.stdout);
+  assert.equal(parsed.status, "FAIL");
+  assert.equal(parsed.entries[0].status, "INVALID_DOI_FORMAT");
+
+  const rBadPretty = runCli(["verify-bib", "--doi", "invalid-doi-format", "--pretty"]);
+  assert.equal(rBadPretty.status, 0);
+  assert.match(rBadPretty.stdout, /INVALID_DOI_FORMAT/);
+
+  // Combining --doi with a file path fails fast with clear error
+  const rConflict = runCli(["verify-bib", "refs.bib", "--doi", "10.1000/test.1"]);
+  assert.equal(rConflict.status, 1);
+  assert.match(rConflict.stderr, /Cannot combine --doi with a file path/);
+});
+

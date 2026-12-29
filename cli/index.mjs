@@ -49,9 +49,10 @@ function printHelp(themeMode) {
       `                                  --prose-lint --ignore-rule <ACA-XX,...>`,
       `${palette.accent("ledger <path>")}            Extract headings, equation labels & open placeholders`,
       `${palette.accent("self-test")}                Run built-in manuscript-guard unit tests`,
-      `${palette.accent("verify-bib <bib|ris>")}     Opt-in online .bib/.ris DOI/metadata check (Crossref/DataCite/OpenAlex)`,
-      `                         Options: --strict --lookup-missing-doi --mailto <email> --timeout <ms>`,
-      `                                  --json --pretty (prefer OPENALEX_API_KEY env over --openalex-api-key)`,
+      `${palette.accent("verify-bib <bib|ris|--doi>")}  Opt-in online .bib/.ris/DOI check (Crossref/DataCite/OpenAlex/Europe PMC)`,
+      `                            Options: --doi <doi> --strict --allow-retracted --lookup-missing-doi`,
+      `                                     --mailto <email> --timeout <ms> --json --pretty`,
+      `                                     (prefer OPENALEX_API_KEY env over --openalex-api-key)`,
     ],
     palette
   );
@@ -544,9 +545,12 @@ function renderPrettyVerifyBibReport(result, palette) {
     `${statusIcon}  Status         ${statusColor}`,
     `${sym.done}  Total entries  ${palette.fg(String(s.total_entries ?? 0))}`,
     `${sym.ok}  Verified       ${palette.fg(String(s.verified ?? 0))}${s.verified_other_ra ? palette.muted(` (+${s.verified_other_ra} other RA)`) : ""}`,
-    `${sym.warn}  Issues         ${palette.fg(String((s.doi_not_found ?? 0) + (s.metadata_mismatch ?? 0) + (s.invalid_doi_format ?? 0)))}${s.network_error || s.rate_limited ? palette.muted(` (${(s.network_error ?? 0) + (s.rate_limited ?? 0)} network/rate)`) : ""}`,
+    `${sym.warn}  Issues         ${palette.fg(String((s.doi_not_found ?? 0) + (s.metadata_mismatch ?? 0) + (s.invalid_doi_format ?? 0) + (s.retracted_work ?? 0)))}${s.network_error || s.rate_limited ? palette.muted(` (${(s.network_error ?? 0) + (s.rate_limited ?? 0)} network/rate)`) : ""}`,
     `${sym.done}  Unverified     ${palette.fg(String((s.unverified_no_doi ?? 0) + (s.suggested_match ?? 0) + (s.skipped_placeholder ?? 0)))}`,
   ];
+  if (s.retracted_work > 0) {
+    lines.push(`${sym.warn}  Retracted      ${palette.boldFg(`${s.retracted_work} work(s) flagged RETRACTED`)}`);
+  }
 
   const dupKeys = result.duplicates && Array.isArray(result.duplicates.duplicate_keys) ? result.duplicates.duplicate_keys : [];
   const dupDois = result.duplicates && Array.isArray(result.duplicates.duplicate_dois) ? result.duplicates.duplicate_dois : [];
@@ -573,15 +577,32 @@ function renderPrettyVerifyBibReport(result, palette) {
     const limit = 25;
     for (const e of result.entries.slice(0, limit)) {
       const icon = e.status === "VERIFIED" ? sym.ok : e.status === "SKIPPED_PLACEHOLDER" || e.status === "UNVERIFIED_NO_DOI" ? sym.done : sym.warn;
-      const detail =
-        e.issues && e.issues.length > 0
-          ? e.issues[0]
-          : e.suggested_doi
-            ? `candidate DOI: ${e.suggested_doi}`
-            : e.message || (e.registry ? `via ${e.registry}` : "");
+      let detail = "";
+      if (e.status === "RETRACTED_WORK") {
+        const reason = e.retraction_evidence?.reason || "Retracted publication";
+        const notice = e.retraction_evidence?.notice_doi ? ` (notice: ${e.retraction_evidence.notice_doi})` : "";
+        detail = `RETRACTED: ${reason}${notice}${e.retraction_allowed ? " [allowed]" : ""}`;
+      } else if (e.issues && e.issues.length > 0) {
+        detail = e.issues[0];
+      } else if (e.suggested_doi) {
+        detail = `candidate DOI: ${e.suggested_doi}${e.registry ? ` via ${e.registry}` : ""}`;
+      } else if (e.file === "<cli>" && e.remote_title) {
+        const yr = Array.isArray(e.remote_years) && e.remote_years.length > 0 ? ` (${e.remote_years[0]})` : "";
+        const auth = e.remote_first_author ? `${e.remote_first_author} — ` : "";
+        detail = `${auth}${e.remote_title}${yr}${e.registry ? ` [${e.registry}]` : ""}`;
+      } else {
+        detail = e.message || (e.registry ? `via ${e.registry}` : "");
+      }
+      const label = e.file === "<cli>" ? e.doi || e.key : `${e.file}:${e.line}`;
       lines.push(
-        `${icon}  ${palette.muted(`${e.file}:${e.line}`)} ${palette.accent(`[${e.status}]`)} ${palette.fg(e.key)}${detail ? ` — ${detail}` : ""}`
+        `${icon}  ${palette.muted(label)} ${palette.accent(`[${e.status}]`)} ${palette.fg(e.key)}${detail ? ` — ${detail}` : ""}`
       );
+      if (e.published_version && e.published_version.doi) {
+        lines.push(`   ${palette.muted(`↳ published version available: ${e.published_version.doi}`)}`);
+      }
+      if (e.file === "<cli>" && e.open_access_url) {
+        lines.push(`   ${palette.muted(`↳ open access: ${e.open_access_url}`)}`);
+      }
     }
     if (result.entries.length > limit) {
       lines.push(palette.muted(`   ... and ${result.entries.length - limit} more entries (pass --json for full list).`));

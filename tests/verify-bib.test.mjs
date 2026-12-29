@@ -1061,3 +1061,145 @@ test("Fase 32: Google Scholar arXiv fields derive canonical DOIs while rejecting
   assert.equal(verifyBib.deriveArxivDoi(entries[6]), null, "Explicit eprinttype=HAL must suppress arXiv note derivation");
 });
 
+test("Fase 33: --doi single-DOI fast-path verifies metadata, OA link, retraction, and rejects conflicting args", async () => {
+  assert.equal(verifyBib.parseVerifyArgs(["--doi", "10.1000/test.1"]).doi, "10.1000/test.1");
+  assert.equal(verifyBib.parseVerifyArgs(["--doi=10.1000/test.2"]).doi, "10.1000/test.2");
+  assert.throws(
+    () => verifyBib.parseVerifyArgs(["refs.bib", "--doi", "10.1000/test.1"]),
+    /Cannot combine --doi with a file path/
+  );
+
+  // Invalid DOI format fails offline without network calls
+  let called = 0;
+  const badRep = await verifyBib.verifySingleDoi("not-a-valid-doi", {
+    fetchImpl: async () => {
+      called += 1;
+      return mockResponse(200, {});
+    },
+    delayMs: 0,
+  });
+  assert.equal(called, 0);
+  assert.equal(badRep.status, "FAIL");
+  assert.equal(badRep.entries[0].status, "INVALID_DOI_FORMAT");
+
+  // Valid single DOI returns VERIFIED + remote metadata + open_access_url
+  const okRep = await verifyBib.verifySingleDoi("https://doi.org/10.1000/oa.2025.1", {
+    fetchImpl: async (url) => {
+      if (url.includes("api.crossref.org/works/10.1000%2Foa.2025.1")) {
+        return mockResponse(200, {
+          message: {
+            DOI: "10.1000/oa.2025.1",
+            title: ["Open Access Clinical Meta-Analysis"],
+            issued: { "date-parts": [[2025]] },
+            author: [{ family: "Wijaya" }],
+            link: [{ URL: "https://example.org/paper.pdf", "content-type": "application/pdf" }],
+          },
+        });
+      }
+      return mockResponse(404, {});
+    },
+    delayMs: 0,
+  });
+  assert.equal(okRep.status, "PASS");
+  assert.equal(okRep.entries[0].key, "cli-doi");
+  assert.equal(okRep.entries[0].status, "VERIFIED");
+  assert.equal(okRep.entries[0].remote_title, "Open Access Clinical Meta-Analysis");
+  assert.equal(okRep.entries[0].remote_first_author, "Wijaya");
+  assert.equal(okRep.entries[0].open_access_url, "https://example.org/paper.pdf");
+});
+
+test("Fase 33: keyless Europe PMC fallback finds biomedical DOIs, handles Surname-Initials & retraction, rejects cross-decade mismatch, and enforces host allowlist", async () => {
+  const bib = [
+    '@article{bio_match, author={Santoso, B. and Putri, R.}, title={Metformin "Extended" Clinical Outcomes in Type 2 Diabetes}, year={2023}}',
+    "@article{bio_old, author={Santoso, B.}, title={Metformin Clinical Outcomes in Type 2 Diabetes}, year={2024}}",
+    "@article{bio_ret, author={Tanaka, H.}, title={Retracted Oncology Biomarker Panel}, year={2022}}",
+  ].join("\n");
+  const entries = verifyBib.parseBibEntries(bib, "bio.bib");
+
+  // AuthorString fallback ("Surname Initials") works cleanly even without authorList
+  const fromStr = verifyBib.extractEuropePmcCandidate({
+    title: "<i>Metformin</i> Outcomes",
+    doi: "10.1000/epmc.1",
+    pubYear: "2023",
+    authorString: "Santoso B, Putri RA.",
+  });
+  assert.deepEqual(fromStr.authors, ["Santoso", "Putri"]);
+  assert.deepEqual(fromStr.years, [2023]);
+  assert.equal(fromStr.title, "Metformin Outcomes");
+
+  const urls = [];
+  const mockFetch = async (url) => {
+    urls.push(url);
+    if (url.startsWith("https://api.crossref.org/works?query.bibliographic=")) {
+      return mockResponse(200, { message: { items: [] } });
+    }
+    if (url.startsWith("https://www.ebi.ac.uk/europepmc/webservices/rest/search")) {
+      assert.ok(url.includes("resultType=core"), "Europe PMC query should request resultType=core");
+      assert.ok(!decodeURIComponent(url).includes('""'), "Quotes inside title must be sanitized before Lucene TITLE query");
+      if (url.includes("Extended")) {
+        return mockResponse(200, {
+          resultList: {
+            result: [
+              {
+                title: "Metformin Extended Clinical Outcomes in Type 2 Diabetes",
+                doi: "10.1016/j.diab.2023.100",
+                pubYear: "2023",
+                isOpenAccess: "Y",
+                pmcid: "PMC9991234",
+                authorList: { author: [{ lastName: "Santoso" }, { lastName: "Putri" }] },
+              },
+            ],
+          },
+        });
+      }
+      if (url.includes("Oncology")) {
+        return mockResponse(200, {
+          resultList: {
+            result: [
+              {
+                title: "Retracted Oncology Biomarker Panel",
+                doi: "10.1016/j.onc.2022.55",
+                pubYear: "2022",
+                authorList: { author: [{ lastName: "Tanaka" }] },
+                pubTypeList: { pubType: ["Journal Article", "Retracted Publication"] },
+              },
+            ],
+          },
+        });
+      }
+      return mockResponse(200, {
+        resultList: {
+          result: [
+            {
+              title: "Metformin Clinical Outcomes in Type 2 Diabetes",
+              doi: "10.1016/j.diab.2011.01",
+              pubYear: "2011",
+              authorList: { author: [{ lastName: "Santoso" }] },
+            },
+          ],
+        },
+      });
+    }
+    return mockResponse(404, {});
+  };
+
+  const report = await verifyBib.verifyBibEntries(entries, {
+    fetchImpl: mockFetch,
+    lookupMissingDoi: true,
+    openalexApiKey: "",
+    delayMs: 0,
+  });
+  const byKey = Object.fromEntries(report.entries.map((e) => [e.key, e]));
+  assert.equal(byKey.bio_match.status, "SUGGESTED_MATCH");
+  assert.equal(byKey.bio_match.registry, "europe_pmc");
+  assert.equal(byKey.bio_match.suggested_doi, "10.1016/j.diab.2023.100");
+  assert.equal(byKey.bio_match.open_access_url, "https://europepmc.org/article/PMC/PMC9991234");
+  assert.equal(byKey.bio_old.status, "UNVERIFIED_NO_DOI", "Cross-decade Europe PMC candidate (2011 vs 2024) must be rejected");
+  assert.equal(byKey.bio_ret.status, "RETRACTED_WORK");
+  assert.equal(byKey.bio_ret.retraction_evidence.source, "europe_pmc");
+  assert.ok(verifyBib.ALLOWED_HOSTS.has("www.ebi.ac.uk"));
+  await assert.rejects(
+    () => verifyBib.safeFetchJson("https://evil.ebi.ac.uk/europepmc", { fetchImpl: async () => mockResponse(200, {}) }),
+    /non-allowlisted host/
+  );
+});
