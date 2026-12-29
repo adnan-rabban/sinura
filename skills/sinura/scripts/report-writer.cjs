@@ -222,7 +222,24 @@ function escapeMdCell(str) {
   return String(str || "")
     .replace(/\r?\n/g, " ")
     .replace(/\|/g, "\\|")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
     .trim();
+}
+
+function formatMdCodeSpan(str, { inTable = true } = {}) {
+  let text = String(str || "")
+    .replace(/\r?\n/g, " ")
+    .trim();
+  if (inTable) {
+    text = text.replace(/\|/g, "\\|");
+  }
+  const backtickRuns = text.match(/`+/g);
+  const maxRun = backtickRuns ? Math.max(...backtickRuns.map((r) => r.length)) : 0;
+  const fence = "`".repeat(maxRun + 1);
+  const needsPad =
+    text.startsWith("`") || text.endsWith("`") || (maxRun > 0 && (text.startsWith(" ") || text.endsWith(" ")));
+  return needsPad ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`;
 }
 
 function formatMarkdownAuditReport(result, stats) {
@@ -261,7 +278,7 @@ function formatMarkdownAuditReport(result, stats) {
       for (const a of result.abstracts) {
         const ok = a.in_range !== undefined ? a.in_range : a.in_range_150_250;
         const range = a.expected_range ? `${a.expected_range.min}-${a.expected_range.max}` : "150-250";
-        lines.push(`| \`${escapeMdCell(`${a.file}:${a.line}`)}\` | ${a.words} | ${range} | ${ok ? "PASS" : "OUT OF RANGE"} |`);
+        lines.push(`| ${formatMdCodeSpan(`${a.file}:${a.line}`)} | ${a.words} | ${range} | ${ok ? "PASS" : "OUT OF RANGE"} |`);
       }
     }
 
@@ -272,7 +289,7 @@ function formatMarkdownAuditReport(result, stats) {
       lines.push("| Location | Heading | Words |");
       lines.push("| :--- | :--- | ---: |");
       for (const s of stats.sections) {
-        lines.push(`| \`${escapeMdCell(`${s.file}:${s.line}`)}\` | ${escapeMdCell(s.heading)} | ${s.words} |`);
+        lines.push(`| ${formatMdCodeSpan(`${s.file}:${s.line}`)} | ${escapeMdCell(s.heading)} | ${s.words} |`);
       }
     }
   }
@@ -307,7 +324,7 @@ function formatMarkdownAuditReport(result, stats) {
     lines.push("| :---: | :--- | :---: | :--- |");
     for (const f of sorted) {
       lines.push(
-        `| ${f.severity === "error" ? "**error**" : "warning"} | \`${escapeMdCell(`${f.file}:${f.line}`)}\` | \`${escapeMdCell(f.rule)}\` | ${escapeMdCell(f.message)} |`
+        `| ${f.severity === "error" ? "**error**" : "warning"} | ${formatMdCodeSpan(`${f.file}:${f.line}`)} | ${formatMdCodeSpan(f.rule)} | ${escapeMdCell(f.message)} |`
       );
     }
   }
@@ -320,7 +337,9 @@ function formatMarkdownAuditReport(result, stats) {
     lines.push("_No open placeholders._");
   } else {
     for (const p of placeholders) {
-      lines.push(`- [ ] \`${escapeMdCell(`${p.file}:${p.line}`)}\` — \`${escapeMdCell(p.token)}\``);
+      lines.push(
+        `- [ ] ${formatMdCodeSpan(`${p.file}:${p.line}`, { inTable: false })} — ${formatMdCodeSpan(p.token, { inTable: false })}`
+      );
     }
   }
 
@@ -340,6 +359,17 @@ function assertNoSymlinkSegmentsWithin(baseDir, targetPath) {
     if (st && st.isSymbolicLink()) {
       throw new Error(`Refusing to write --report through symbolic link: ${current}`);
     }
+  }
+}
+
+function readFileHeaderUtf8(filePath, maxBytes = 64) {
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const buf = Buffer.alloc(maxBytes);
+    const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
+    return buf.subarray(0, bytesRead).toString("utf8").replace(/^\uFEFF/, "");
+  } finally {
+    fs.closeSync(fd);
   }
 }
 
@@ -396,6 +426,14 @@ function writeMarkdownReportSafe(reportPath, markdownContent, { cwd = process.cw
   for (const sf of scannedFiles) {
     if (canonicalKey(sf) === reportKey) {
       throw new Error(`Refusing to overwrite scanned manuscript file via --report: ${raw}`);
+    }
+  }
+
+  // Only a previous sinura report may be replaced; any other existing file belongs to the user.
+  if (targetStat) {
+    const header = readFileHeaderUtf8(resolved, 64);
+    if (!header.startsWith("# sinura Manuscript Audit Report")) {
+      throw new Error(`Refusing to overwrite existing file that is not a sinura report via --report: ${raw}`);
     }
   }
 

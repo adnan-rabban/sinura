@@ -2277,3 +2277,66 @@ test("Fase 35: --report writes portable Markdown audit report and blocks symlink
     assert.equal(fs.existsSync(path.join(outside, "escape.md")), false);
   });
 });
+
+test("Fase 37: --report refuses overwriting unrelated .md files while allowing refresh of a previous sinura report", () => {
+  withTempDir((dir) => {
+    const draftFp = path.join(dir, "m.md");
+    const notesFp = path.join(dir, "notes.md");
+    const repFp = path.join(dir, "rep.md");
+    fs.writeFileSync(draftFp, "Teks bersih.\n", "utf8");
+    fs.writeFileSync(notesFp, "# keep\nimportant user notes\n", "utf8");
+
+    const refused = runGuard(["check", draftFp, "--report", notesFp]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /not a sinura report/i);
+    assert.equal(fs.readFileSync(notesFp, "utf8"), "# keep\nimportant user notes\n");
+
+    // Creating a new report and refreshing it twice succeeds cleanly
+    assert.equal(runGuard(["check", draftFp, "--report", repFp]).status, 0);
+    assert.equal(runGuard(["check", draftFp, "--report", repFp]).status, 0);
+
+    // UTF-8 BOM before sinura report header still refreshes safely
+    const bomRepFp = path.join(dir, "bom-rep.md");
+    fs.writeFileSync(bomRepFp, "\uFEFF# sinura Manuscript Audit Report\n", "utf8");
+    assert.equal(runGuard(["check", draftFp, "--report", bomRepFp]).status, 0);
+  });
+});
+
+test("Fase 40: --report escapes HTML tags in prose table cells while keeping backtick code spans intact", () => {
+  withTempDir((dir) => {
+    const mdFp = path.join(dir, "m.md");
+    const repFp = path.join(dir, "rep.md");
+    fs.writeFileSync(
+      mdFp,
+      "# Three-Stage Training & Grounded <think>\n\nHasil mencapai [DATA-01: p < 0.05 | n = 100].\n",
+      "utf8"
+    );
+    const res = runGuard(["check", mdFp, "--report", repFp]);
+    assert.equal(res.status, 0);
+    const report = fs.readFileSync(repFp, "utf8");
+    // Prose heading cell escapes < and >
+    assert.match(report, /Three-Stage Training & Grounded &lt;think&gt;/);
+    // Backticked placeholder preserves literal < and | (not &lt; or \| outside table)
+    assert.ok(
+      report.includes("`[DATA-01: p < 0.05 | n = 100]`"),
+      `Expected unescaped < inside backticks in report:\n${report}`
+    );
+
+    // Findings table escapes XML tags like <Company> in message cells
+    const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const docxFp = path.join(dir, "app.docx");
+    const docxRepFp = path.join(dir, "app-rep.md");
+    fs.writeFileSync(
+      docxFp,
+      buildZip([
+        { name: "word/document.xml", data: `<w:document ${W_NS}><w:body><w:p><w:r><w:t>Teks bersih.</w:t></w:r></w:p></w:body></w:document>`, method: 8 },
+        { name: "docProps/app.xml", data: "<Properties><Company>Kampus Rahasia</Company></Properties>", method: 8 },
+      ])
+    );
+    const docxRes = runGuard(["check", docxFp, "--blind-check", "--report", docxRepFp]);
+    assert.equal(docxRes.status, 0);
+    const docxReport = fs.readFileSync(docxRepFp, "utf8");
+    assert.match(docxReport, /&lt;Company&gt; metadata is filled in/);
+    assert.doesNotMatch(docxReport, /Kampus Rahasia/);
+  });
+});
