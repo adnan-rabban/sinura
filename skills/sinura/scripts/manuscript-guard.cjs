@@ -2,7 +2,7 @@
 /**
  * sinura manuscript-guard.cjs (v1.5.1)
  * Zero-dependency offline deterministic checker for academic manuscripts (.md / .tex / .txt / .qmd / .docx).
- * Subcommands: check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] [--ignore-rule ACA-XX,...], ledger <path>, self-test
+ * Subcommands: check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] [--blind-check] [--report <file.md>] [--ignore-rule ACA-XX,...], ledger <path>, self-test
  */
 
 "use strict";
@@ -131,6 +131,12 @@ const PATTERNS = Object.freeze({
     /^\s*(?:[*_]{1,2})?(?:di\s+zaman\s+(?:sekarang|modern)|di\s+era\s+(?:digital|globalisasi)|seiring\s+(?:dengan\s+)?(?:berkembangnya|perkembangan)\s+(?:zaman|teknologi))\b/i,
   ACA_23_COSMIC_OPENER_SENT:
     /[.!?]\s+(?:Di\s+zaman\s+(?:sekarang|modern)|Di\s+era\s+(?:digital|globalisasi)|Seiring\s+(?:dengan\s+)?(?:berkembangnya|perkembangan)\s+(?:zaman|teknologi))\b/,
+  ACA_23_AI_CLICHE_PHRASE:
+    /\b(?:delv(?:e|es|ed|ing)\s+into|rich\s+tapestry|in\s+the\s+realm\s+of|(?:stands?|stood)\s+as\s+a\s+testament\s+to|ever-evolving\s+landscape|unlock(?:s|ed|ing)?\s+the\s+(?:full\s+)?potential|mentransformasi\s+lanskap|menyelami\s+lebih\s+dalam|membuka\s+potensi\s+penuh)\b/i,
+  ACA_36_LLM_CHAT_ARTIFACT:
+    /(?:\bas\s+an\s+ai\s+(?:language\s+)?(?:model|assistant)\s*,\s*i\b|\bi\s+cannot\s+(?:access|browse)\s+real-time\b|\bmy\s+knowledge\s+cutoff\b|\b(?:certainly|sure|of\s+course)[!,]\s+here(?:['\u2019]s|\s+is)\b|\bhere(?:['\u2019]s|\s+is)\s+(?:a|the)\s+(?:revised|rewritten|updated|polished)\s+(?:version|draft|paragraph|section)\b|\bi\s+hope\s+this\s+helps!|\bsebagai\s+(?:model\s+bahasa\s+ai|asisten\s+ai)\s*,\s*(?:saya|aku)\b|\bbatas\s+pengetahuan\s+saya\b|\b(?:tentu(?:\s+saja)?|baik)[!,]\s+berikut(?:\s+ini)?\s+(?:adalah\s+)?(?:draf|versi\s+revisi|perbaikan|revisi)\b|\bsemoga\s+membantu!|^\s*(?:berikut(?:\s+ini)?\s+adalah\s+(?:versi\s+revisi|draf\s+(?:revisi|yang\s+telah\s+direvisi))\s+(?:dari\s+)?(?:paragraf|abstrak|bab|naskah|tulisan|teks)\b|i\s+hope\s+this\s+helps|let\s+me\s+know\s+if\s+you\s+(?:need|would\s+like)\s+(?:any\s+)?(?:further|more)\s+(?:help|revisions?|changes)|semoga\s+membantu|silakan\s+beri\s+tahu\s+(?:saya\s+)?jika\s+(?:anda\s+)?ingin\s+revisi)[.!]*\s*$)/i,
+  ACA_34_LLM_EXCESS_VOCAB:
+    /\b(delv(?:e|es|ed|ing)|underscor(?:e|es|ed|ing)|intricate|meticulous(?:ly)?|pivotal|commendable|showcas(?:e|es|ed|ing)|boast(?:s|ed|ing)?|tapestry|multifaceted|realms?)\b/gi,
   NONSTANDARD_PLACEHOLDER: [
     /\b(?:TBD|FIXME)\b/,
     /\[X{2,}\]/,
@@ -1686,10 +1692,21 @@ function scanProseHygieneLine(
 
     const proseProbe = stripCodeAndRefTokens(unquotedLine, isTex).replace(/https?:\/\/\S+/g, " ");
 
+    if (PATTERNS.ACA_36_LLM_CHAT_ARTIFACT.test(proseProbe)) {
+      findings.push({
+        file: relName,
+        line: lineNo,
+        rule: "ACA-36",
+        severity: "error",
+        message: "Leaked LLM chat-assistant artifact detected in manuscript prose; remove before submission.",
+      });
+    }
+
     if (
       PATTERNS.ACA_23_COSMIC.test(proseProbe) ||
       PATTERNS.ACA_23_COSMIC_OPENER_LINE.test(proseProbe) ||
-      PATTERNS.ACA_23_COSMIC_OPENER_SENT.test(proseProbe)
+      PATTERNS.ACA_23_COSMIC_OPENER_SENT.test(proseProbe) ||
+      PATTERNS.ACA_23_AI_CLICHE_PHRASE.test(proseProbe)
     ) {
       findings.push({
         file: relName,
@@ -1962,6 +1979,114 @@ function scanRepeatedOpeners(activeLines, isTex, relName, findings) {
       }
       prevOpener = opener;
     }
+  }
+}
+
+function normalizeExcessVocabLemma(raw) {
+  const w = String(raw || "").toLowerCase();
+  if (w.startsWith("delv")) return "delve";
+  if (w.startsWith("underscor")) return "underscore";
+  if (w.startsWith("meticulous")) return "meticulous";
+  if (w.startsWith("showcas")) return "showcase";
+  if (w.startsWith("boast")) return "boast";
+  if (w.startsWith("realm")) return "realm";
+  return w;
+}
+
+function scanExcessVocabCluster(activeLines, isTex, relName, findings) {
+  let inReferences = false;
+  let refHeadingLevel = 0;
+  let inTexBibEnv = false;
+  let inTexQuoteEnv = false;
+  let inMultilineQuote = false;
+  const excessVocabHits = new Map();
+
+  for (let i = 0; i < activeLines.length; i++) {
+    const lineNo = i + 1;
+    const activeLine = activeLines[i];
+    const trimmed = activeLine.trim();
+
+    if (isTex) {
+      if (/\\begin\{thebibliography\}/.test(activeLine)) {
+        inTexBibEnv = true;
+        continue;
+      }
+      if (/\\end\{thebibliography\}/.test(activeLine)) {
+        inTexBibEnv = false;
+        continue;
+      }
+      if (/\\begin\{(?:quote|quotation)\}/.test(activeLine)) {
+        inTexQuoteEnv = true;
+        continue;
+      }
+      if (/\\end\{(?:quote|quotation)\}/.test(activeLine)) {
+        inTexQuoteEnv = false;
+        continue;
+      }
+      const sm = activeLine.match(/\\(chapter|section|subsection|subsubsection)\*?\{([^}]+)\}/);
+      if (sm) {
+        if (sm[1] === "chapter" || sm[1] === "section") {
+          inReferences = PATTERNS.REFERENCE_HEADING.test(sm[2].trim());
+        }
+        continue;
+      }
+    } else {
+      const hm = activeLine.match(/^(#{1,6})\s+(.+)/);
+      if (REF_LIST_HEADING.test(activeLine)) {
+        inReferences = true;
+        refHeadingLevel = hm ? hm[1].length : 0;
+        continue;
+      }
+      if (inReferences && REF_LIST_END.test(activeLine)) {
+        if (!hm || refHeadingLevel === 0 || hm[1].length <= refHeadingLevel) {
+          inReferences = false;
+          refHeadingLevel = 0;
+        }
+        continue;
+      }
+      if (hm) {
+        if (hm[1].length <= 3) {
+          inReferences = PATTERNS.REFERENCE_HEADING.test(hm[2].trim());
+          refHeadingLevel = inReferences ? hm[1].length : 0;
+        }
+        continue;
+      }
+    }
+
+    if (!trimmed) {
+      inMultilineQuote = false;
+      continue;
+    }
+    if (inReferences || inTexBibEnv || inTexQuoteEnv || (!isTex && /^\s*>/.test(activeLine))) {
+      continue;
+    }
+
+    const q = stripQuotesWithState(activeLine, isTex, inMultilineQuote);
+    inMultilineQuote = q.inMultilineQuote;
+    const probe = stripAssetAndLinkTargets(
+      stripCodeAndRefTokens(q.text, isTex).replace(/https?:\/\/\S+/g, " "),
+      isTex
+    );
+    if (!probe) continue;
+
+    PATTERNS.ACA_34_LLM_EXCESS_VOCAB.lastIndex = 0;
+    let evm;
+    while ((evm = PATTERNS.ACA_34_LLM_EXCESS_VOCAB.exec(probe)) !== null) {
+      const lemma = normalizeExcessVocabLemma(evm[1]);
+      if (!excessVocabHits.has(lemma)) excessVocabHits.set(lemma, lineNo);
+    }
+  }
+
+  if (excessVocabHits.size >= 4) {
+    const terms = [...excessVocabHits.keys()].sort();
+    const firstLine = Math.min(...excessVocabHits.values());
+    findings.push({
+      file: relName,
+      line: firstLine,
+      rule: "ACA-34",
+      severity: "warning",
+      message: `High cluster of LLM excess-vocabulary markers (${terms.length} distinct terms: ${terms.join(", ")}); revise toward plain, concrete scholarly prose.`,
+    });
   }
 }
 
@@ -2321,6 +2446,7 @@ function scanText(text, relName, ext, options = {}) {
 
   if (options.proseLint) {
     scanRepeatedOpeners(activeLines, isTex, relName, state.findings);
+    scanExcessVocabCluster(activeLines, isTex, relName, state.findings);
   }
 
   if (options.blindCheck) {
@@ -3298,6 +3424,36 @@ function runSelfTest() {
   assert(r14.citations.length === 1 && r14.citations[0].key === "hantu2020", "should extract Pandoc keys while skipping crossref and MD links");
   assert(r14.placeholders.some((p) => p.token === "[@NEEDED_01]"), "should track [@NEEDED_01] as open placeholder");
   assert(r14.abstracts.length === 1, "should extract bare ABSTRAK heading");
+
+  // AI chat-artifact leakage (ACA-36), high-signal AI cliches (ACA-23), and excess-vocab density guard (ACA-34)
+  const rAiBad = scanText(
+    "Certainly! Here is a revised version of the abstract.\nWe delved into the intricate, meticulous, pivotal, and multifaceted interplay to showcase results.\n",
+    "ai-bad.md",
+    ".md",
+    { proseLint: true }
+  );
+  assert(
+    rAiBad.findings.some((f) => f.rule === "ACA-36" && f.severity === "error" && /chat-assistant artifact/i.test(f.message)),
+    "should flag leaked LLM chat artifact as ACA-36 error"
+  );
+  assert(
+    rAiBad.findings.some((f) => f.rule === "ACA-23"),
+    "should flag high-signal AI cliche phrase 'delved into'"
+  );
+  assert(
+    rAiBad.findings.some((f) => f.rule === "ACA-34" && /excess-vocabulary/i.test(f.message)),
+    "should flag >=4 distinct LLM excess-vocabulary terms under --prose-lint"
+  );
+  const rAiSafe = scanText(
+    "When deployed as an AI assistant, this pivotal study evaluates an intricate routing mechanism.\nSistem dirancang sebagai asisten AI untuk penjadwalan.\n",
+    "ai-safe.md",
+    ".md",
+    { proseLint: true }
+  );
+  assert(
+    rAiSafe.findings.filter((f) => f.rule === "ACA-34" || f.rule === "ACA-23" || f.rule === "ACA-36").length === 0,
+    "legitimate CS/AI prose and 1-2 scholarly words must not trigger AI slop false positives"
+  );
 
   // 15. Fase 15: prose citation extraction (exempting ACA-13 Penelitian Ini, Likert [1, 5], headings, and quotes)
   const r15 = scanText(

@@ -2623,3 +2623,82 @@ test("Fase 43: expanded ACA-30 EYD V / KBBI VI watchlist catches non-standard fo
     assert.equal(defaultRes.json.mechanical_findings.filter((f) => f.rule === "ACA-30").length, 0);
   });
 });
+
+test("Fase 45: ACA-36/23/34 catch LLM chat artifacts, AI cliches, and excess-vocab clusters (incl. LaTeX abstract) without CS/AI, quote, or URL false positives", () => {
+  withTempDir((dir) => {
+    const flawedMd = path.join(dir, "ai-slop.md");
+    fs.writeFileSync(
+      flawedMd,
+      [
+        "# Abstract",
+        "",
+        "Certainly! Here is a revised version of your introduction.",
+        "Certainly! Here\u2019s a revised version of your abstract.",
+        "Tentu saja! Berikut adalah draf revisi bab pendahuluan.",
+        "As an AI language model, I cannot verify live patient records.",
+        "Sebagai asisten AI, saya tidak memiliki akses ke basis data rumah sakit.",
+        "This paper delved into the rich tapestry of clinical NLP and stood as a testament to progress.",
+        "Our meticulous and intricate framework underscored pivotal, multifaceted, and commendable realms.",
+        "Pendekatan ini mentransformasi lanskap evaluasi untuk membuka potensi penuh model.",
+      ].join("\n") + "\n",
+      "utf8"
+    );
+
+    const badRes = runGuard(["check", flawedMd, "--prose-lint"]);
+    assert.equal(badRes.status, 0);
+    const findings = badRes.json.mechanical_findings;
+    const aca36Chat = findings.filter((f) => f.rule === "ACA-36" && f.severity === "error" && /chat-assistant artifact/i.test(f.message));
+    assert.equal(aca36Chat.length, 5, `Expected 5 chat-artifact ACA-36 errors, got: ${JSON.stringify(aca36Chat)}`);
+    assert.ok(findings.filter((f) => f.rule === "ACA-23").length >= 2, "should flag EN and ID high-signal AI cliche phrases");
+    const aca34Excess = findings.filter((f) => f.rule === "ACA-34" && /excess-vocabulary/i.test(f.message));
+    assert.equal(aca34Excess.length, 1, "should emit at most one file-level ACA-34 excess-vocabulary warning");
+    assert.match(aca34Excess[0].message, /delve.*intricate.*meticulous.*multifaceted.*pivotal.*realm.*underscore/);
+
+    // LaTeX \begin{abstract} must also be scanned for excess-vocabulary clusters under --prose-lint
+    const texAbs = path.join(dir, "abs.tex");
+    fs.writeFileSync(
+      texAbs,
+      [
+        "\\documentclass{article}",
+        "\\begin{document}",
+        "\\begin{abstract}",
+        "We delved into an intricate, meticulous, and pivotal framework that showcased commendable results.",
+        "\\end{abstract}",
+        "\\end{document}",
+      ].join("\n") + "\n",
+      "utf8"
+    );
+    const texRes = runGuard(["check", texAbs, "--prose-lint"]);
+    assert.ok(
+      texRes.json.mechanical_findings.some((f) => f.rule === "ACA-34" && /excess-vocabulary/i.test(f.message)),
+      `LaTeX \\begin{abstract} excess-vocab cluster must be detected under --prose-lint: ${JSON.stringify(texRes.json?.mechanical_findings)}`
+    );
+
+    // Safe CS/HCI prose, <=3 isolated words, inline code, URLs, blockquotes, and hard-wrapped multiline quotes
+    const cleanMd = path.join(dir, "scholarly-clean.md");
+    fs.writeFileSync(
+      cleanMd,
+      [
+        "# Introduction",
+        "",
+        "When deployed as an AI assistant in clinical triage, this pivotal study evaluates an intricate routing mechanism with meticulous controls.",
+        "Sistem ini dirancang sebagai asisten AI pada layanan akademik dengan arsitektur berbasis https://realm.io/showcase/tapestry-boast.",
+        "Token examples such as `Certainly! Here is a revised version` and `delve into` in code are exempt.",
+        '"The evaluated prompt replied: delve into the intricate tapestry',
+        'of realms and showcase commendable, multifaceted results."',
+        '> "As an AI language model, I cannot answer this quoted benchmark prompt."',
+      ].join("\n") + "\n",
+      "utf8"
+    );
+    const cleanRes = runGuard(["check", cleanMd, "--prose-lint", "--final"]);
+    const cleanHits = cleanRes.json.mechanical_findings.filter(
+      (f) => f.rule === "ACA-36" || f.rule === "ACA-23" || f.rule === "ACA-34"
+    );
+    assert.equal(
+      cleanHits.length,
+      0,
+      `Legitimate CS/AI prose, <=3 scholarly terms, URLs, code, and multiline quotes must yield 0 findings, got: ${JSON.stringify(cleanHits)}`
+    );
+    assert.equal(cleanRes.status, 0);
+  });
+});
