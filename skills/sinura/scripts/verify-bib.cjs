@@ -1751,6 +1751,7 @@ function parseVerifyArgs(rest) {
   let target = null;
   let doi = null;
   let strict = false;
+  let failOnUnverified = false;
   let allowRetracted = false;
   let lookupMissingDoi = false;
   let mailto = null;
@@ -1775,6 +1776,10 @@ function parseVerifyArgs(rest) {
     }
     if (raw === "--strict") {
       strict = true;
+      continue;
+    }
+    if (raw === "--fail-on-unverified") {
+      failOnUnverified = true;
       continue;
     }
     if (raw === "--allow-retracted") {
@@ -1833,19 +1838,36 @@ function parseVerifyArgs(rest) {
     target,
     doi,
     strict,
+    failOnUnverified,
     options: { allowRetracted, lookupMissingDoi, mailto, openalexApiKey, timeoutMs },
   };
 }
 
 function printUsage() {
   console.log(
-    "Usage: node verify-bib.cjs <file.bib|file.ris | --doi <doi>> [--strict] [--allow-retracted] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]\n" +
+    "Usage: node verify-bib.cjs <file.bib|file.ris | --doi <doi>> [--strict] [--fail-on-unverified] [--allow-retracted] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]\n" +
       "\nOpt-in online BibTeX (.bib), RIS (.ris), and single-DOI (--doi) verification (Crossref -> DataCite -> doi.org/doiRA; retraction & preprint-upgrade inspection; OpenAlex/Crossref/Europe PMC title fallback for missing DOIs; offline duplicate key/DOI detection).\n" +
       "Retracted citations exit with code 1 by default unless --allow-retracted is passed.\n" +
+      "Pass --fail-on-unverified to exit with code 1 on PASS-WITH-UNVERIFIED (UNVERIFIED_NO_DOI, EXPRESSION_OF_CONCERN, duplicates, etc.) as well as FAIL/ERROR/NO_ENTRIES.\n" +
       "Privacy: sends only .bib/.ris entry metadata or the explicit --doi value (never manuscript prose) via HTTPS GET to allowlisted registries (api.crossref.org, api.datacite.org, doi.org, api.openalex.org, www.ebi.ac.uk).\n" +
       "API key: prefer the OPENALEX_API_KEY environment variable over --openalex-api-key (CLI flags may appear in process lists and shell history).\n" +
       "Never runs during offline manuscript-guard.cjs check."
   );
+}
+
+function computeVerifyExitCode(report, { strict = false, failOnUnverified = false, allowRetracted = false } = {}) {
+  if (!report) return 1;
+  if (report.summary && report.summary.retracted_work > 0 && !allowRetracted) {
+    return 1;
+  }
+  const hardFailure = report.status === "FAIL" || report.status === "ERROR" || report.status === "NO_ENTRIES";
+  if (strict && hardFailure) {
+    return 1;
+  }
+  if (failOnUnverified && (hardFailure || report.status === "PASS-WITH-UNVERIFIED")) {
+    return 1;
+  }
+  return 0;
 }
 
 async function main() {
@@ -1861,11 +1883,13 @@ async function main() {
       : await verifyBibFile(parsed.target, parsed.options);
     console.log(JSON.stringify(report, null, 2));
 
-    if (report.summary && report.summary.retracted_work > 0 && !parsed.options.allowRetracted) {
-      process.exit(1);
-    }
-    if (parsed.strict && (report.status === "FAIL" || report.status === "ERROR" || report.status === "NO_ENTRIES")) {
-      process.exit(1);
+    const exitCode = computeVerifyExitCode(report, {
+      strict: parsed.strict,
+      failOnUnverified: parsed.failOnUnverified,
+      allowRetracted: parsed.options.allowRetracted,
+    });
+    if (exitCode !== 0) {
+      process.exit(exitCode);
     }
   } catch (err) {
     console.error(`verify-bib error: ${err.message}`);
@@ -1879,6 +1903,7 @@ module.exports = {
   VERSION,
   authorsMatch,
   computeTitleSimilarity,
+  computeVerifyExitCode,
   decodeReferenceBuffer,
   deriveArxivDoi,
   detectDuplicates,

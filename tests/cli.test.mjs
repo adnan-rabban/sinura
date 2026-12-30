@@ -554,3 +554,34 @@ test("Fase 35: CLI check forwards --blind-check and --report cleanly in --pretty
     assert.match(fs.readFileSync(reportFp, "utf8"), /# sinura Manuscript Audit Report/);
   });
 });
+
+test("Fase 47: CLI verify-bib --fail-on-unverified exits 1 on NO_DOI entries while plain --strict keeps exit 0", () => {
+  withTempDir((tmpRoot) => {
+    const bibFp = path.join(tmpRoot, "nodoi.bib");
+    fs.writeFileSync(
+      bibFp,
+      [
+        "@article{fake2025,",
+        "  author = {Doe, Jane},",
+        "  title = {A Fabricated Reference Without Any DOI},",
+        "  journal = {Journal of Nowhere},",
+        "  year = {2025}",
+        "}",
+        "",
+      ].join("\n"),
+      "utf8"
+    );
+
+    const strictRes = runCli(["verify-bib", bibFp, "--strict", "--json"]);
+    assert.equal(strictRes.status, 0, "default --strict must keep exit 0 for NO_DOI entries");
+    assert.equal(JSON.parse(strictRes.stdout).status, "PASS-WITH-UNVERIFIED");
+
+    const failUnvRes = runCli(["verify-bib", bibFp, "--fail-on-unverified", "--json"]);
+    assert.equal(failUnvRes.status, 1, "--fail-on-unverified must exit 1 on PASS-WITH-UNVERIFIED");
+    assert.equal(JSON.parse(failUnvRes.stdout).status, "PASS-WITH-UNVERIFIED");
+
+    const helpRes = runCli(["--help"]);
+    assert.equal(helpRes.status, 0);
+    assert.match(helpRes.stdout, /--fail-on-unverified/);
+  });
+});

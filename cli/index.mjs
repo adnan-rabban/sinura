@@ -51,8 +51,8 @@ function printHelp(themeMode) {
       `${palette.accent("ledger <path>")}            Extract headings, equation labels & open placeholders`,
       `${palette.accent("self-test")}                Run built-in manuscript-guard unit tests`,
       `${palette.accent("verify-bib <bib|ris|--doi>")}  Opt-in online .bib/.ris/DOI check (Crossref/DataCite/OpenAlex/Europe PMC)`,
-      `                            Options: --doi <doi> --strict --allow-retracted --lookup-missing-doi`,
-      `                                     --mailto <email> --timeout <ms> --json --pretty`,
+      `                            Options: --doi <doi> --strict --fail-on-unverified --allow-retracted`,
+      `                                     --lookup-missing-doi --mailto <email> --timeout <ms> --json --pretty`,
       `                                     (prefer OPENALEX_API_KEY env over --openalex-api-key)`,
     ],
     palette

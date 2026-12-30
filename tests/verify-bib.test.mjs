@@ -1371,3 +1371,22 @@ test("Fase 41: verify-bib flags fabricated co-authors while avoiding false posit
   const sixRes = await runCrossref(sixLocal, [{ family: "Chen" }, { family: "Other" }]);
   assert.equal(sixRes.entries[0].status, "VERIFIED");
 });
+
+test("Fase 47: parseVerifyArgs and computeVerifyExitCode support opt-in --fail-on-unverified while preserving default --strict", () => {
+  const parsed = verifyBib.parseVerifyArgs(["refs.bib", "--fail-on-unverified"]);
+  assert.equal(parsed.target, "refs.bib");
+  assert.equal(parsed.failOnUnverified, true);
+  assert.equal(parsed.strict, false);
+
+  const passReport = { status: "PASS", summary: { retracted_work: 0 } };
+  const unvReport = { status: "PASS-WITH-UNVERIFIED", summary: { retracted_work: 0 } };
+  const failReport = { status: "FAIL", summary: { retracted_work: 0 } };
+  const retReport = { status: "PASS-WITH-UNVERIFIED", summary: { retracted_work: 1 } };
+
+  assert.equal(verifyBib.computeVerifyExitCode(passReport, { failOnUnverified: true }), 0);
+  assert.equal(verifyBib.computeVerifyExitCode(unvReport, { strict: true }), 0);
+  assert.equal(verifyBib.computeVerifyExitCode(unvReport, { failOnUnverified: true }), 1);
+  assert.equal(verifyBib.computeVerifyExitCode(failReport, { failOnUnverified: true }), 1);
+  assert.equal(verifyBib.computeVerifyExitCode(retReport, { allowRetracted: true, strict: true }), 0);
+  assert.equal(verifyBib.computeVerifyExitCode(retReport, { allowRetracted: true, failOnUnverified: true }), 1);
+});
