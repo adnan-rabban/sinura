@@ -278,6 +278,12 @@ if (!fs.existsSync(path.join(ROOT, verifyBibRel))) {
   }
 }
 
+for (const helperRel of ["skills/sinura/scripts/blind-check.cjs", "skills/sinura/scripts/report-writer.cjs"]) {
+  if (!fs.existsSync(path.join(ROOT, helperRel))) {
+    errors.push(`Missing required companion script: ${helperRel}`);
+  }
+}
+
 // 5. 12 Plugin / Marketplace Manifests & strict version sync
 for (const m of MANIFESTS) {
   const fp = path.join(ROOT, m);
@@ -408,7 +414,16 @@ for (const { rel, maxTok, maxChars } of DOC_BUDGETS) {
   if (!dtxt.includes(`(\`v${version}\`)`)) {
     errors.push(`Version tag (\`v${version}\`) missing in ${rel}`);
   }
-  for (const req of ["[CITE-01", "[DATA-01", "Open Access PDF", "Auto-Chunking"]) {
+  for (const req of [
+    "[CITE-01",
+    "[DATA-01",
+    "[SPEC-",
+    "Open Access PDF",
+    "Auto-Chunking",
+    "Lorem ipsum",
+    "retracted",
+    "Double-Blind",
+  ]) {
     if (!dtxt.includes(req)) {
       errors.push(`Missing required guardrail '${req}' in ${rel}`);
     }
