@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * sinura verify-bib.cjs (v1.5.1)
- * Opt-in, zero-dependency BibTeX (.bib) and RIS (.ris) registry verifier via Crossref, DataCite, DOI RA, and OpenAlex.
+ * Opt-in, zero-dependency BibTeX (.bib), RIS (.ris), and single-DOI (--doi) registry verifier via Crossref, DataCite, DOI RA, OpenAlex, and Europe PMC.
  * Strictly separate from offline manuscript-guard.cjs: makes HTTPS requests ONLY when invoked explicitly.
- * Usage: node verify-bib.cjs <file.bib|file.ris> [--strict] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]
+ * Usage: node verify-bib.cjs <file.bib|file.ris | --doi <doi>> [--strict] [--fail-on-unverified] [--allow-retracted] [--lookup-missing-doi] [--mailto <email>] [--openalex-api-key <key>] [--timeout <ms>] [--json]
  */
 
 "use strict";
@@ -497,6 +497,7 @@ function parseBibEntries(text, relName = "references.bib") {
       howpublished: fields.howpublished || "",
       journal: fields.journal || "",
       journalTitle: fields.journaltitle || "",
+      booktitle: fields.booktitle || "",
       note: fields.note || "",
     });
   }
@@ -549,9 +550,12 @@ function parseRisEntries(text, relName = "references.ris") {
       const key =
         current.id ||
         `ris_${recordIdx}_${surnameSlug || "entry"}${year !== null ? year : ""}`;
+      const mappedType = RIS_TYPE_MAP[current.ty] || "misc";
+      const venueVal = current.journal.trim();
+      const isBookOrConf = mappedType === "inproceedings" || mappedType === "inbook";
       entries.push({
         key,
-        type: RIS_TYPE_MAP[current.ty] || "misc",
+        type: mappedType,
         file: relName,
         line: current.line,
         title: current.title.trim(),
@@ -564,8 +568,9 @@ function parseRisEntries(text, relName = "references.ris") {
         eprintType: "",
         primaryClass: "",
         howpublished: "",
-        journal: "",
+        journal: isBookOrConf ? "" : venueVal,
         journalTitle: "",
+        booktitle: isBookOrConf ? venueVal : "",
         note: "",
       });
     }
@@ -601,6 +606,7 @@ function parseRisEntries(text, relName = "references.ris") {
         da: "",
         doi: "",
         url: "",
+        journal: "",
       };
       lastTag = tag;
       continue;
@@ -637,6 +643,11 @@ function parseRisEntries(text, relName = "references.ris") {
         current.doi = val;
       }
       if (!current.url) current.url = val;
+    } else if ((tag === "JF" || tag === "JO" || tag === "T2" || tag === "JA") && val) {
+      const preferT2 = tag === "T2" && (current.ty === "CONF" || current.ty === "CPAPER" || current.ty === "CHAP" || current.ty === "ECHAP");
+      if (!current.journal || tag === "JF" || preferT2) {
+        current.journal = val;
+      }
     }
   }
 
@@ -907,12 +918,29 @@ function extractCrossrefMetadata(data) {
     const anyHttps = pdfLink || msg.link.find((l) => l && typeof l.URL === "string" && /^https:\/\//i.test(l.URL));
     if (anyHttps) openAccessUrl = anyHttps.URL;
   }
+  const venues = [];
+  if (Array.isArray(msg["container-title"])) {
+    for (const v of msg["container-title"]) {
+      if (typeof v === "string" && v.trim()) venues.push(v.trim());
+    }
+  }
+  if (Array.isArray(msg["short-container-title"])) {
+    for (const v of msg["short-container-title"]) {
+      if (typeof v === "string" && v.trim()) venues.push(v.trim());
+    }
+  }
+  if (msg.event && typeof msg.event === "object") {
+    if (typeof msg.event.name === "string" && msg.event.name.trim()) venues.push(msg.event.name.trim());
+    if (typeof msg.event.acronym === "string" && msg.event.acronym.trim()) venues.push(msg.event.acronym.trim());
+  }
   return {
     source: "crossref",
+    crossrefType: typeof msg.type === "string" ? msg.type.toLowerCase() : "",
     doi: msg.DOI || "",
     title,
     years: [...new Set(years)],
     authors,
+    venues: [...new Set(venues)],
     retraction,
     concern,
     publishedVersion,
@@ -1006,6 +1034,114 @@ function isPreprintDoiOrSource(doi, doiSource) {
   return doiSource === "derived_arxiv_eprint" || PREPRINT_DOI_RE.test(String(doi || ""));
 }
 
+const VENUE_STOP_WORDS = new Set([
+  "the", "of", "and", "in", "on", "for", "to", "a", "an", "at", "by", "with", "from",
+  "et", "de", "la", "le", "les", "du", "des", "und", "fur", "der", "die", "das",
+  "journal", "j", "proc", "proceedings", "int", "intl", "international",
+  "conf", "conference", "trans", "transactions", "ann", "annual", "symp", "symposium",
+  "workshop", "letters", "lett", "bull", "bulletin", "rev", "review", "vol", "no", "series",
+]);
+
+const PREPRINT_VENUE_RE =
+  /\b(?:arxiv|biorxiv|medrxiv|chemrxiv|ssrn|preprint|research\s+square|zenodo|osf\s+preprints)\b/i;
+
+const UMBRELLA_SERIES_RE =
+  /\b(?:lecture\s+notes\s+in|proceedings\s+of\s+machine\s+learning\s+research|pmlr|procedia|conference\s+series|conference\s+proceedings|web\s+of\s+conferences|ceur\s+workshop|studies\s+in\s+computational\s+intelligence|advances\s+in\s+intelligent\s+systems|communications\s+in\s+computer\s+and\s+information\s+science|aip\s+conf)\b/i;
+
+const VENUE_ALIAS_RULES = [
+  [/\b(?:neurips|nips)\b/, /\bneural\s+information\s+processing\s+systems\b/],
+  [/\bnaacl\b/, /\bnorth\s+american\s+chapter\b/],
+  [/\bcoling\b/, /\bcomputational\s+linguistics\b/],
+  [/\bcorl\b/, /\brobot\s+learning\b/],
+  [/\bwww\b/, /\bweb\s+conference\b/],
+  [/\bcacm\b/, /\bcommunications\s+of\s+the\s+acm\b/],
+  [/\bsiggraph\b/, /\btransactions\s+on\s+graphics\b/],
+  [/\bsigmod\b/, /\bmanagement\s+of\s+data\b/],
+  [/\bubicomp\b/, /\binteractive\s+mobile\s+wearable\b/],
+  [/\binterspeech\b/, /\bspeech\s+communication\b/],
+  [/\bcvpr\b/, /\bcomputer\s+vision\s+and\s+pattern\s+recognition\b/],
+  [/\biccv\b/, /\binternational\s+conference\s+on\s+computer\s+vision\b/],
+  [/\beccv\b/, /\beuropean\s+conference\s+on\s+computer\s+vision\b/],
+  [/\bicml\b/, /\binternational\s+conference\s+on\s+machine\s+learning\b/],
+  [/\biclr\b/, /\blearning\s+representations\b/],
+  [/\bjmlr\b/, /\bmachine\s+learning\s+research\b/],
+  [/\bpnas\b/, /\bnational\s+academy\s+of\s+sciences\b/],
+  [/\bnejm\b/, /\bnew\s+england\s+journal\s+of\s+medicine\b/],
+  [/\bjama\b/, /\bamerican\s+medical\s+association\b/],
+  [/\bbmj\b/, /\bbritish\s+medical\s+journal\b/],
+];
+
+function normalizeVenueText(raw) {
+  const decoded = String(raw || "")
+    .replace(/&amp;/gi, " and ")
+    .replace(/&(?:ndash|mdash|minus);/gi, "-")
+    .replace(/&#x?[0-9a-f]+;/gi, " ")
+    .replace(/\\&/g, " and ")
+    .replace(/&/g, " and ");
+  return normalizeAsciiText(decoded)
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function venueInitials(normText) {
+  return normText
+    .split(/\s+/)
+    .filter((t) => t && !/^(?:of|the|and|in|on|for|to|a|an|at|by)$/.test(t))
+    .map((t) => t[0])
+    .join("");
+}
+
+function isVenueCompatible(claimedVenue, remoteVenues) {
+  const normClaim = normalizeVenueText(claimedVenue);
+  if (!normClaim || PREPRINT_VENUE_RE.test(normClaim)) return true;
+
+  const claimTokens = normClaim.split(/\s+/).filter((t) => t.length >= 2 && !VENUE_STOP_WORDS.has(t));
+  const claimAllTokens = normClaim.split(/\s+/).filter(Boolean);
+  const claimCompact = normClaim.replace(/\s+/g, "");
+  const claimInits = venueInitials(normClaim);
+
+  for (const rv of remoteVenues) {
+    const normRemote = normalizeVenueText(rv);
+    if (!normRemote || PREPRINT_VENUE_RE.test(normRemote)) return true;
+    if (
+      normClaim === normRemote ||
+      (normClaim.length >= 4 && normRemote.includes(normClaim)) ||
+      (normRemote.length >= 4 && normClaim.includes(normRemote))
+    ) {
+      return true;
+    }
+
+    for (const [aRe, bRe] of VENUE_ALIAS_RULES) {
+      if ((aRe.test(normClaim) && bRe.test(normRemote)) || (bRe.test(normClaim) && aRe.test(normRemote))) {
+        return true;
+      }
+    }
+
+    const remoteTokens = normRemote.split(/\s+/).filter((t) => t.length >= 2 && !VENUE_STOP_WORDS.has(t));
+    // Exact or abbreviated-prefix token overlap (e.g. "mach" <-> "machine", "intell" <-> "intelligence")
+    for (const ct of claimTokens) {
+      for (const rt of remoteTokens) {
+        if (ct === rt) return true;
+        if (ct.length >= 3 && rt.startsWith(ct)) return true;
+        if (rt.length >= 3 && ct.startsWith(rt)) return true;
+      }
+    }
+
+    // Acronym / initialism match (e.g. "PNAS", "JMLR", "CVPR", "NEJM")
+    const remoteInits = venueInitials(normRemote);
+    const remoteCompact = normRemote.replace(/\s+/g, "");
+    for (const tok of claimAllTokens) {
+      if (tok.length >= 3 && (remoteInits.includes(tok) || remoteCompact.includes(tok))) {
+        return true;
+      }
+    }
+    if (claimCompact.length >= 3 && remoteInits.includes(claimCompact)) return true;
+    if (claimInits.length >= 3 && remoteCompact.includes(claimInits)) return true;
+  }
+
+  return false;
+}
+
 function compareEntryWithRemote(entry, remote, { doiSource = null } = {}) {
   const notes = [];
   const mismatches = [];
@@ -1060,6 +1196,24 @@ function compareEntryWithRemote(entry, remote, { doiSource = null } = {}) {
       } else {
         yearMatched = false;
         mismatches.push(`Year mismatch (local: ${entry.year}, remote: ${remote.years.join("/")})`);
+      }
+    }
+  }
+
+  // Crossref venue/journal consistency check (tolerant of abbreviations, acronyms, aliases, preprints, and umbrella series)
+  const localJournal = String(entry.journal || entry.journalTitle || "").trim();
+  const claimedVenue = localJournal || String(entry.booktitle || "").trim();
+  if (claimedVenue && Array.isArray(remote.venues) && remote.venues.length > 0) {
+    const isUmbrellaSeries = remote.venues.some((rv) => UMBRELLA_SERIES_RE.test(normalizeVenueText(rv)));
+    if (!isUmbrellaSeries && !isVenueCompatible(claimedVenue, remote.venues)) {
+      const isJournalHardCheck =
+        Boolean(localJournal) && (!remote.crossrefType || remote.crossrefType === "journal-article");
+      if (isJournalHardCheck) {
+        mismatches.push(`Venue mismatch (local: "${claimedVenue}", remote: "${remote.venues[0]}")`);
+      } else {
+        notes.push(
+          `Venue differs from Crossref container-title (local: "${claimedVenue}", remote: "${remote.venues[0]}"); verify conference or series name manually.`
+        );
       }
     }
   }
@@ -1742,6 +1896,7 @@ async function verifySingleDoi(rawDoi, options = {}) {
     howpublished: "",
     journal: "",
     journalTitle: "",
+    booktitle: "",
     note: "",
   };
   return verifyBibEntries([entry], options);
@@ -1912,6 +2067,7 @@ module.exports = {
   extractFirstAuthorSurname,
   findMissingCoauthors,
   isHighConfidenceCandidate,
+  isVenueCompatible,
   normalizeDoi,
   parseBibEntries,
   parseRisEntries,

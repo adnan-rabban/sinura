@@ -1390,3 +1390,140 @@ test("Fase 47: parseVerifyArgs and computeVerifyExitCode support opt-in --fail-o
   assert.equal(verifyBib.computeVerifyExitCode(retReport, { allowRetracted: true, strict: true }), 0);
   assert.equal(verifyBib.computeVerifyExitCode(retReport, { allowRetracted: true, failOnUnverified: true }), 1);
 });
+
+test("Fase 48: Crossref venue consistency flags fabricated journal names while tolerating abbreviations, LaTeX, aliases (NAACL/NeurIPS/CVPR/KDD), and umbrella series", async () => {
+  const bib = [
+    "@article{wrongjournal2024, author={Smith, Alice and Chen, Wei}, title={Evaluating Clinical Triage Models in Primary Care}, journal={Nature}, year={2024}, doi={10.1371/journal.pone.0001234}}",
+    "@article{latexjournal2024, author={Smith, Alice and Chen, Wei}, title={Evaluating Clinical Triage Models in Primary Care}, journal={\\textit{Nature}}, year={2024}, doi={10.1038/nature.2024.001}}",
+    "@article{abbrevok2024, author={Smith, Alice and Chen, Wei}, title={Evaluating Clinical Triage Models in Primary Care}, journal={J. Mach. Learn. Res.}, year={2024}, doi={10.5555/jmlr.2024.001}}",
+    "@inproceedings{cvprok2024, author={Smith, Alice and Chen, Wei}, title={Evaluating Clinical Triage Models in Primary Care}, booktitle={CVPR}, year={2024}, doi={10.1109/cvpr.2024.0001}}",
+    "@inproceedings{naaclok2019, author={Devlin, Jacob and Chang, Ming-Wei}, title={BERT Pre-training of Deep Bidirectional Transformers for Language Understanding}, booktitle={NAACL-HLT}, year={2019}, doi={10.18653/v1/N19-1423}}",
+    "@inproceedings{neuripsok2024, author={Smith, Alice and Chen, Wei}, title={Evaluating Clinical Triage Models in Primary Care}, booktitle={NeurIPS}, year={2024}, doi={10.5555/neurips.2024.1}}",
+    "@inproceedings{kddok2019, author={Smith, Alice and Chen, Wei}, title={Evaluating Clinical Triage Models in Primary Care}, booktitle={KDD}, year={2019}, doi={10.1145/3292500.3330701}}",
+    "@inproceedings{jpcsok2018, author={Smith, Alice and Chen, Wei}, title={Evaluating Clinical Triage Models in Primary Care}, booktitle={ICICoS 2018}, year={2018}, doi={10.1088/1742-6596/1196/1/012041}}",
+    "@inproceedings{confadvisory2024, author={Smith, Alice and Chen, Wei}, title={Evaluating Clinical Triage Models in Primary Care}, booktitle={Regional AI Symposium}, year={2024}, doi={10.1109/icra.2024.99}}",
+  ].join("\n");
+
+  const base = {
+    title: ["Evaluating Clinical Triage Models in Primary Care"],
+    author: [{ family: "Smith", given: "Alice" }, { family: "Chen", given: "Wei" }],
+    published: { "date-parts": [[2024]] },
+  };
+
+  const mockFetch = async (url) => {
+    const u = String(url);
+    if (u.includes("10.1371%2Fjournal.pone.0001234")) {
+      return mockResponse(200, {
+        message: { ...base, type: "journal-article", DOI: "10.1371/journal.pone.0001234", "container-title": ["PLOS ONE"], "short-container-title": ["PLoS ONE"] },
+      });
+    }
+    if (u.includes("10.1038%2Fnature.2024.001")) {
+      return mockResponse(200, {
+        message: { ...base, type: "journal-article", DOI: "10.1038/nature.2024.001", "container-title": ["Nature"] },
+      });
+    }
+    if (u.includes("10.5555%2Fjmlr.2024.001")) {
+      return mockResponse(200, {
+        message: { ...base, type: "journal-article", DOI: "10.5555/jmlr.2024.001", "container-title": ["Journal of Machine Learning Research"] },
+      });
+    }
+    if (u.includes("10.1109%2Fcvpr.2024.0001")) {
+      return mockResponse(200, {
+        message: { ...base, type: "proceedings-article", DOI: "10.1109/cvpr.2024.0001", "container-title": ["Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition"] },
+      });
+    }
+    if (u.includes("10.18653%2Fv1%2FN19-1423")) {
+      return mockResponse(200, {
+        message: {
+          type: "proceedings-article",
+          DOI: "10.18653/v1/N19-1423",
+          title: ["BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"],
+          author: [{ family: "Devlin" }, { family: "Chang" }],
+          published: { "date-parts": [[2019]] },
+          "container-title": ["Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1"],
+        },
+      });
+    }
+    if (u.includes("10.5555%2Fneurips.2024.1")) {
+      return mockResponse(200, {
+        message: { ...base, type: "proceedings-article", DOI: "10.5555/neurips.2024.1", "container-title": ["Advances in Neural Information Processing Systems"] },
+      });
+    }
+    if (u.includes("10.1145%2F3292500.3330701")) {
+      return mockResponse(200, {
+        message: {
+          ...base,
+          type: "proceedings-article",
+          DOI: "10.1145/3292500.3330701",
+          published: { "date-parts": [[2019]] },
+          "container-title": ["Proceedings of the 25th ACM SIGKDD International Conference on Knowledge Discovery &amp; Data Mining"],
+          event: { name: "KDD '19: The 25th ACM SIGKDD Conference on Knowledge Discovery and Data Mining" },
+        },
+      });
+    }
+    if (u.includes("10.1088%2F1742-6596%2F1196%2F1%2F012041")) {
+      return mockResponse(200, {
+        message: { ...base, type: "journal-article", DOI: "10.1088/1742-6596/1196/1/012041", published: { "date-parts": [[2018]] }, "container-title": ["Journal of Physics: Conference Series"] },
+      });
+    }
+    if (u.includes("10.1109%2Ficra.2024.99")) {
+      return mockResponse(200, {
+        message: { ...base, type: "proceedings-article", DOI: "10.1109/icra.2024.99", "container-title": ["IEEE International Conference on Robotics and Automation"] },
+      });
+    }
+    return mockResponse(404, {});
+  };
+
+  const report = await verifyBib.verifyBibEntries(verifyBib.parseBibEntries(bib, "venue.bib"), {
+    fetchImpl: mockFetch,
+    delayMs: 0,
+  });
+  const byKey = Object.fromEntries(report.entries.map((r) => [r.key, r]));
+
+  assert.equal(byKey.wrongjournal2024.status, "METADATA_MISMATCH");
+  assert.ok((byKey.wrongjournal2024.issues || []).some((m) => /Venue mismatch/i.test(m)));
+
+  for (const okKey of ["latexjournal2024", "abbrevok2024", "cvprok2024", "naaclok2019", "neuripsok2024", "kddok2019", "jpcsok2018"]) {
+    assert.equal(byKey[okKey].status, "VERIFIED", `${okKey} must verify cleanly, got: ${JSON.stringify(byKey[okKey])}`);
+  }
+  assert.equal(byKey.confadvisory2024.status, "VERIFIED", "non-journal proceedings difference should remain non-blocking advisory");
+  assert.ok((byKey.confadvisory2024.notes || []).some((n) => /Venue differs from Crossref container-title/i.test(n)));
+
+  // RIS JF/JO/T2/JA venue parsing catches fabricated journal on real DOI too
+  const ris = [
+    "TY  - JOUR",
+    "ID  - riswrong",
+    "TI  - Evaluating Clinical Triage Models in Primary Care",
+    "AU  - Smith, Alice",
+    "AU  - Chen, Wei",
+    "JF  - Nature",
+    "PY  - 2024",
+    "DO  - 10.1371/journal.pone.0001234",
+    "ER  -",
+  ].join("\n");
+  const risRep = await verifyBib.verifyBibEntries(verifyBib.parseRisEntries(ris, "venue.ris"), {
+    fetchImpl: mockFetch,
+    delayMs: 0,
+  });
+  assert.equal(risRep.entries[0].status, "METADATA_MISMATCH");
+  assert.ok((risRep.entries[0].issues || []).some((m) => /Venue mismatch/i.test(m)));
+
+  // Fase 49: RIS CONF routes T2 into booktitle (non-blocking advisory, matching BibTeX @inproceedings)
+  const risConf = [
+    "TY  - CONF",
+    "ID  - risconf",
+    "TI  - Evaluating Clinical Triage Models in Primary Care",
+    "AU  - Smith, Alice",
+    "AU  - Chen, Wei",
+    "T2  - Regional AI Symposium",
+    "PY  - 2024",
+    "DO  - 10.1109/icra.2024.99",
+    "ER  -",
+  ].join("\n");
+  const parsedConf = verifyBib.parseRisEntries(risConf, "conf.ris");
+  assert.equal(parsedConf[0].journal, "");
+  assert.equal(parsedConf[0].booktitle, "Regional AI Symposium");
+  const risConfRep = await verifyBib.verifyBibEntries(parsedConf, { fetchImpl: mockFetch, delayMs: 0 });
+  assert.equal(risConfRep.entries[0].status, "VERIFIED");
+  assert.ok((risConfRep.entries[0].notes || []).some((n) => /Venue differs from Crossref container-title/i.test(n)));
+});

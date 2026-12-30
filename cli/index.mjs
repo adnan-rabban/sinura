@@ -614,6 +614,12 @@ function renderPrettyVerifyBibReport(result, palette) {
       if (e.published_version && e.published_version.doi) {
         lines.push(`   ${palette.muted(`↳ published version available: ${e.published_version.doi}`)}`);
       }
+      if (Array.isArray(e.notes)) {
+        const venueNote = e.notes.find((n) => /Venue differs from Crossref container-title/i.test(String(n || "")));
+        if (venueNote) {
+          lines.push(`   ${palette.muted(`↳ ${venueNote}`)}`);
+        }
+      }
       if (e.file === "<cli>" && e.open_access_url) {
         lines.push(`   ${palette.muted(`↳ open access: ${e.open_access_url}`)}`);
       }
