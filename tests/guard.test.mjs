@@ -2702,3 +2702,49 @@ test("Fase 45: ACA-36/23/34 catch LLM chat artifacts, AI cliches, and excess-voc
     assert.equal(cleanRes.status, 0);
   });
 });
+
+test("Fase 53: ACA-36 catches Indonesian revision hand-offs and Great question! openers while protecting R&D/UX revision intros under --final", () => {
+  withTempDir((dir) => {
+    const fp = path.join(dir, "t.md");
+    const checkLine = (line, extraArgs = []) => {
+      fs.writeFileSync(fp, `${line}\n`, "utf8");
+      const res = runGuard(["check", fp, ...extraArgs]);
+      return {
+        status: res.status,
+        leaked: res.json.mechanical_findings.some(
+          (f) => f.rule === "ACA-36" && f.severity === "error" && /chat-assistant artifact/i.test(f.message)
+        ),
+      };
+    };
+
+    for (const line of [
+      "Tentu saja! Berikut ini hasil revisinya:",
+      "Baik, berikut hasil perbaikan abstrak Anda:",
+      "Tentu! Berikut versi yang sudah diperbaiki:",
+      "Berikut versi yang sudah diperbaiki dari paragraf tersebut:",
+      "Berikut ini adalah versi abstrak yang telah direvisi:",
+      "Great question! Let me rewrite that.",
+      "**Great question!** Here is the revised paragraph.",
+    ]) {
+      const hit = checkLine(line, ["--final"]);
+      assert.equal(hit.leaked, true, `Expected ACA-36 chat leak for: ${line}`);
+      assert.equal(hit.status, 1, `Expected --final hard failure for: ${line}`);
+    }
+
+    for (const line of [
+      "Berikut ini hasil pengujian:",
+      "Berikut versi yang sudah diperbaiki:",
+      "Berikut ini adalah versi yang telah diperbaiki:",
+      "Berikut versi yang sudah diperbaiki dari algoritma tersebut.",
+      "Berikut versi yang telah direvisi dari diagram alir sistem:",
+      'Responden menjawab, "Great question!"',
+      "> Great question! Let me explain.",
+      "This raises a great question about sampling.",
+      "| P1 | Great question! |",
+    ]) {
+      const clean = checkLine(line, ["--final"]);
+      assert.equal(clean.leaked, false, `Unexpected ACA-36 false positive for: ${line}`);
+      assert.equal(clean.status, 0, `Legitimate academic line must pass --final cleanly: ${line}`);
+    }
+  });
+});
