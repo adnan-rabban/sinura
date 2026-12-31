@@ -537,7 +537,7 @@ function renderPrettyCheckReport(result, palette) {
   renderOutro(palette.muted("Pass --json for raw machine-readable output."), palette);
 }
 
-function renderPrettyVerifyBibReport(result, palette) {
+export function renderPrettyVerifyBibReport(result, palette) {
   const sym = getSymbols(palette);
   const s = result.summary || {};
   const statusColor =
@@ -615,9 +615,11 @@ function renderPrettyVerifyBibReport(result, palette) {
         lines.push(`   ${palette.muted(`↳ published version available: ${e.published_version.doi}`)}`);
       }
       if (Array.isArray(e.notes)) {
-        const venueNote = e.notes.find((n) => /Venue differs from Crossref container-title/i.test(String(n || "")));
-        if (venueNote) {
-          lines.push(`   ${palette.muted(`↳ ${venueNote}`)}`);
+        const advisoryNotes = e.notes.filter((n) =>
+          /Venue differs from Crossref container-title|Check co-authors manually/i.test(String(n || ""))
+        );
+        for (const note of advisoryNotes) {
+          lines.push(`   ${palette.muted(`↳ ${note}`)}`);
         }
       }
       if (e.file === "<cli>" && e.open_access_url) {

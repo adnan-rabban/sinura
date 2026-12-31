@@ -1527,3 +1527,88 @@ test("Fase 48: Crossref venue consistency flags fabricated journal names while t
   assert.equal(risConfRep.entries[0].status, "VERIFIED");
   assert.ok((risConfRep.entries[0].notes || []).some((n) => /Venue differs from Crossref container-title/i.test(n)));
 });
+
+test("Fase 52: 6-50 local authors emit bounded non-blocking co-author advisory notes while <=5 stays strict and >50 skips consortia", async () => {
+  const remoteSix = ["Chen", "Wong", "Garcia", "Kumar", "Sato", "Okafor"];
+  const runWithRemote = (authors, remoteAuthors = remoteSix) =>
+    verifyBib.verifyBibEntries(
+      verifyBib.parseBibEntries(
+        `@article{a,title={Sparse Attention in Clinical Triage},author={${authors}},year={2025},doi={10.1000/x}}`,
+        "r.bib"
+      ),
+      {
+        delayMs: 0,
+        fetchImpl: async () =>
+          mockResponse(200, {
+            message: {
+              DOI: "10.1000/x",
+              title: ["Sparse Attention in Clinical Triage"],
+              issued: { "date-parts": [[2025]] },
+              author: remoteAuthors.map((family) => ({ family })),
+            },
+          }),
+      }
+    );
+
+  // 1. Six local authors with 1 fabricated co-author -> VERIFIED + non-blocking advisory note
+  const fake6 = await runWithRemote(
+    "Chen, Li and Wong, A and Garcia, B and Kumar, C and Sato, D and Fiktif, Budi"
+  );
+  assert.equal(fake6.entries[0].status, "VERIFIED");
+  assert.match(
+    (fake6.entries[0].notes || []).join(" "),
+    /Check co-authors manually; not found in the registry record: "fiktif"\./i
+  );
+  assert.equal(
+    verifyBib.computeVerifyExitCode(fake6, { strict: true, failOnUnverified: true }),
+    0,
+    "Advisory note on 6+ authors must remain non-blocking"
+  );
+
+  // 2. Six local authors all present in registry -> clean VERIFIED without advisory note
+  const real6 = await runWithRemote(
+    "Chen, Li and Wong, A and Garcia, B and Kumar, C and Sato, D and Okafor, E"
+  );
+  assert.equal(real6.entries[0].status, "VERIFIED");
+  assert.doesNotMatch((real6.entries[0].notes || []).join(" "), /Check co-authors manually/i);
+
+  // 3. Five local authors with 1 fabricated co-author -> remains hard METADATA_MISMATCH
+  const fake5 = await runWithRemote("Chen, Li and Wong, A and Garcia, B and Kumar, C and Fiktif, Budi");
+  assert.equal(fake5.entries[0].status, "METADATA_MISMATCH");
+  assert.ok((fake5.entries[0].issues || []).some((m) => /Co-author mismatch.*fiktif/i.test(m)));
+
+  // 4. Truncated registry record on 10-author paper caps displayed surnames to 5 + overflow counter
+  const tenAuthors = [
+    "Chen, Li",
+    "Wong, A",
+    "Alpha, B",
+    "Beta, C",
+    "Gamma, D",
+    "Delta, E",
+    "Epsilon, F",
+    "Zeta, G",
+    "Eta, H",
+    "Theta, I",
+  ].join(" and ");
+  const capped = await runWithRemote(tenAuthors, ["Chen", "Wong"]);
+  assert.equal(capped.entries[0].status, "VERIFIED");
+  assert.match(
+    (capped.entries[0].notes || []).join(" "),
+    /Check co-authors manually; not found in the registry record: "alpha, beta, gamma, delta, epsilon, \+3 more"\./i
+  );
+
+  // 5. Mega-consortium (>50 local authors) skips advisory cleanly without unbounded noise
+  const consortiumAuthors = [
+    "Chen, Li",
+    "Wong, A",
+    ...Array.from({ length: 53 }, (_, i) => `Member${i + 1}, X`),
+  ].join(" and ");
+  const mega = await runWithRemote(consortiumAuthors, ["Chen", "Wong"]);
+  assert.equal(mega.entries[0].status, "VERIFIED");
+  assert.doesNotMatch((mega.entries[0].notes || []).join(" "), /Check co-authors manually/i);
+
+  // 6. Direct helper API keeps default maxLocal=5 while allowing custom bounds
+  const sixStr = "Chen, Li and Wong, A and Garcia, B and Kumar, C and Sato, D and Fiktif, Budi";
+  assert.deepEqual(verifyBib.findMissingCoauthors(sixStr, remoteSix), []);
+  assert.deepEqual(verifyBib.findMissingCoauthors(sixStr, remoteSix, { maxLocal: 10 }), ["fiktif"]);
+});

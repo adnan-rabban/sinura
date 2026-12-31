@@ -14,6 +14,7 @@ import {
   executeAction,
   isPathWithin,
   removePointerIfPresent,
+  renderPrettyVerifyBibReport,
 } from "../cli/index.mjs";
 import { createPalette } from "../cli/theme.mjs";
 
@@ -584,4 +585,50 @@ test("Fase 47: CLI verify-bib --fail-on-unverified exits 1 on NO_DOI entries whi
     assert.equal(helpRes.status, 0);
     assert.match(helpRes.stdout, /--fail-on-unverified/);
   });
+});
+
+test("Fase 52: CLI --pretty verify-bib renders both co-author and venue advisory notes without dropping either", () => {
+  const logs = [];
+  const origLog = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+  try {
+    renderPrettyVerifyBibReport(
+      {
+        status: "PASS",
+        summary: {
+          total_entries: 1,
+          verified: 1,
+          verified_other_ra: 0,
+          doi_not_found: 0,
+          metadata_mismatch: 0,
+          invalid_doi_format: 0,
+          retracted_work: 0,
+          expression_of_concern: 0,
+          unverified_no_doi: 0,
+          suggested_match: 0,
+          skipped_placeholder: 0,
+        },
+        duplicates: { duplicate_keys: [], duplicate_dois: [] },
+        entries: [
+          {
+            key: "conf2025",
+            file: "refs.bib",
+            line: 12,
+            status: "VERIFIED",
+            registry: "crossref",
+            notes: [
+              'Check co-authors manually; not found in the registry record: "fiktif".',
+              'Venue differs from Crossref container-title (local: "Regional AI Symposium", remote: "ICRA 2025"); verify conference or series name manually.',
+            ],
+          },
+        ],
+      },
+      createPalette("dark", false)
+    );
+  } finally {
+    console.log = origLog;
+  }
+  const output = logs.join("\n");
+  assert.match(output, /↳ Check co-authors manually; not found in the registry record: "fiktif"\./);
+  assert.match(output, /↳ Venue differs from Crossref container-title/);
 });

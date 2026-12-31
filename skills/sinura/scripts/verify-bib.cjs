@@ -217,18 +217,28 @@ function authorsMatch(localAuthorField, remoteSurnames) {
   return localTokens.some((tok) => remoteNorm.some((r) => authorTokenMatches(tok, r)));
 }
 
-function findMissingCoauthors(localAuthorField, remoteSurnames) {
+const MAX_HARD_COAUTHOR_LOCAL = 5;
+const MAX_ADVISORY_COAUTHOR_LOCAL = 50;
+const MAX_DISPLAYED_UNMATCHED_COAUTHORS = 5;
+
+function inspectMissingCoauthors(
+  localAuthorField,
+  remoteSurnames,
+  { minLocal = 2, maxLocal = MAX_HARD_COAUTHOR_LOCAL } = {}
+) {
   if (!localAuthorField || !Array.isArray(remoteSurnames) || remoteSurnames.length < 2) {
-    return [];
+    return { localCount: 0, missing: [] };
   }
   const localParts = splitTopLevelAnd(localAuthorField)
     .map((p) => p.trim())
     .filter((p) => p && !/^(?:others|et\s+al\.?|dkk\.?)$/i.test(p));
-  if (localParts.length < 2 || localParts.length > 5) {
-    return [];
+  if (localParts.length < minLocal || localParts.length > maxLocal) {
+    return { localCount: localParts.length, missing: [] };
   }
   const remoteNorm = remoteSurnames.map(normalizeRemoteAuthor).filter(Boolean);
-  if (remoteNorm.length < 2) return [];
+  if (remoteNorm.length < 2) {
+    return { localCount: localParts.length, missing: [] };
+  }
 
   const missing = [];
   for (let i = 1; i < localParts.length; i += 1) {
@@ -243,7 +253,11 @@ function findMissingCoauthors(localAuthorField, remoteSurnames) {
       missing.push(surname);
     }
   }
-  return missing;
+  return { localCount: localParts.length, missing };
+}
+
+function findMissingCoauthors(localAuthorField, remoteSurnames, options = {}) {
+  return inspectMissingCoauthors(localAuthorField, remoteSurnames, options).missing;
 }
 
 function deriveArxivDoi(entry) {
@@ -1160,11 +1174,24 @@ function compareEntryWithRemote(entry, remote, { doiSource = null } = {}) {
       `Author mismatch (local first surname: "${extractFirstAuthorSurname(entry.author)}", remote: "${remote.authors.slice(0, 3).join(", ")}")`
     );
   } else {
-    const missingCoauthors = findMissingCoauthors(entry.author, remote.authors);
+    const { localCount, missing: missingCoauthors } = inspectMissingCoauthors(entry.author, remote.authors, {
+      minLocal: 2,
+      maxLocal: MAX_ADVISORY_COAUTHOR_LOCAL,
+    });
     if (missingCoauthors.length > 0) {
-      mismatches.push(
-        `Co-author mismatch (unmatched local surname(s): "${missingCoauthors.join(", ")}", remote: "${remote.authors.slice(0, 5).join(", ")}")`
-      );
+      if (localCount <= MAX_HARD_COAUTHOR_LOCAL) {
+        mismatches.push(
+          `Co-author mismatch (unmatched local surname(s): "${missingCoauthors.join(", ")}", remote: "${remote.authors.slice(0, 5).join(", ")}")`
+        );
+      } else {
+        // Long author lists (6-50) stay non-blocking to avoid consortium false positives, but must not be silent.
+        const shown = missingCoauthors.slice(0, MAX_DISPLAYED_UNMATCHED_COAUTHORS).join(", ");
+        const overflow =
+          missingCoauthors.length > MAX_DISPLAYED_UNMATCHED_COAUTHORS
+            ? `, +${missingCoauthors.length - MAX_DISPLAYED_UNMATCHED_COAUTHORS} more`
+            : "";
+        notes.push(`Check co-authors manually; not found in the registry record: "${shown}${overflow}".`);
+      }
     }
   }
 
