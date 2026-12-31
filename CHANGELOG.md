@@ -2,6 +2,12 @@
 
 All notable changes to `sinura` are documented in this file.
 
+## [1.6.1] - 2026-12-31
+
+### Fixed
+- **Non-blocking co-author advisories for 6–50 author entries & CLI multi-note rendering (`verify-bib.cjs`, `cli/index.mjs`):** Refactored co-author provenance checking into a single-pass `inspectMissingCoauthors()` helper so 2–5 local authors continue to fail with hard `METADATA_MISMATCH` while 6–50 author entries surface a non-blocking advisory note (`Check co-authors manually; not found in the registry record: "..."`, capped at 5 surnames with `+N more` overflow) instead of silently passing fabricated co-authors, and mega-consortia (>50 local authors) are skipped cleanly. Updated `renderPrettyVerifyBibReport()` in `cli/index.mjs` from `.find()` to `.filter()` so entries carrying both Crossref venue and co-author advisory notes display all `↳` hints.
+- **Hardened `ACA-36` LLM chat hand-off detection without R&D/UX false positives (`manuscript-guard.cjs`):** Merged Indonesian conversational hand-offs (`hasil revisi/perbaikan(nya)`, `versi yang sudah/telah diperbaiki/direvisi`) under existing `Tentu/Baik` openers without regex duplication, added line-start `Great question!` detection (including Markdown bold/italic emphasis while keeping quotes, blockquotes, and tables clean), and tightened standalone `Berikut...` revision lines to require explicit prose-editing nouns (`paragraf`, `abstrak`, `bab`, `naskah`, `tulisan`, `teks`, `kalimat`) so legitimate Indonesian R&D/UX thesis figure and flowchart revision intros (`"Berikut versi yang sudah diperbaiki:"`) continue to pass `--final`.
+
 ## [1.6.0] - 2026-12-30
 
 ### Added
