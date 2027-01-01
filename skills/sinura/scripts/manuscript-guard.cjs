@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * sinura manuscript-guard.cjs (v1.6.1)
+ * sinura manuscript-guard.cjs (v1.7.0)
  * Zero-dependency offline deterministic checker for academic manuscripts (.md / .tex / .txt / .qmd / .docx).
  * Subcommands: check <path> [--strict] [--final] [--fail-on-placeholders] [--abstract-min N] [--abstract-max N] [--lang id|en] [--venue thesis|journal] [--check-unused-bib] [--ref-year YYYY] [--prose-lint] [--blind-check] [--report <file.md>] [--ignore-rule ACA-XX,...], ledger <path>, self-test
  */
@@ -3153,7 +3153,7 @@ function runCheck(targetPath, options = {}) {
 
   const out = {
     tool: "sinura/manuscript-guard",
-    version: "1.6.1",
+    version: "1.7.0",
     status,
     files_scanned: agg.filesCount,
     open_placeholders_count: agg.placeholders.length,
@@ -3192,7 +3192,7 @@ function runLedger(targetPath) {
 
   return {
     tool: "sinura/manuscript-guard",
-    version: "1.6.1",
+    version: "1.7.0",
     files_scanned: agg.filesCount,
     manuscript_stats: agg.manuscriptStats,
     sections: agg.sections,

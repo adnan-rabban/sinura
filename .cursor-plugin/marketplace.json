@@ -6,13 +6,13 @@
   },
   "metadata": {
     "description": "Academic integrity, thesis/journal structure, and Overleaf LaTeX skills with offline manuscript-guard.",
-    "version": "1.6.1"
+    "version": "1.7.0"
   },
   "plugins": [
     {
       "name": "sinura",
       "source": "./",
-      "version": "1.6.1",
+      "version": "1.7.0",
       "description": "Academic integrity, thesis/journal structure, and Overleaf LaTeX skills with offline manuscript-guard.",
       "category": "productivity"
     }
