@@ -2748,3 +2748,38 @@ test("Fase 53: ACA-36 catches Indonesian revision hand-offs and Great question! 
     }
   });
 });
+
+test("Fase 54: Daftar Bacaan heading is recognized as references across check, blind-check, citation parity, and ledger stats", () => {
+  withTempDir((dir) => {
+    const fp = path.join(dir, "hukum.md");
+    fs.writeFileSync(
+      fp,
+      [
+        "# Bab I Pendahuluan",
+        "",
+        "Pengaturan perlindungan data pribadi dianalisis berdasarkan asas kepastian hukum (Marzuki, 2021).",
+        "",
+        "# Daftar Bacaan",
+        "",
+        "Marzuki, P. M. (2021). Penelitian Hukum — Edisi Revisi Revolusioner. Jakarta: Kencana. https://github.com/hukum-demo/arsip",
+        "",
+      ].join("\n"),
+      "utf8"
+    );
+
+    const checkRes = runGuard(["check", fp, "--lang", "id", "--blind-check", "--final"]);
+    assert.equal(
+      checkRes.status,
+      0,
+      `Daftar Bacaan entries must be treated as references without prose/blind-check/parity errors: ${JSON.stringify(checkRes.json?.mechanical_findings)}`
+    );
+    assert.equal(checkRes.json.mechanical_findings.length, 0);
+
+    const ledgerRes = runGuard(["ledger", fp]);
+    assert.equal(ledgerRes.status, 0);
+    assert.ok(
+      ledgerRes.json.manuscript_stats.body_words_excl_refs < ledgerRes.json.manuscript_stats.total_words,
+      `body_words_excl_refs (${ledgerRes.json.manuscript_stats.body_words_excl_refs}) must exclude Daftar Bacaan words (total=${ledgerRes.json.manuscript_stats.total_words})`
+    );
+  });
+});

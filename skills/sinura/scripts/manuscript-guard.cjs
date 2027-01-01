@@ -188,7 +188,7 @@ const PATTERNS = Object.freeze({
   ACA_34_TRANSITION_OPENER:
     /^(oleh\s+karena\s+itu|selain\s+itu|namun\s+demikian|meskipun\s+demikian|di\s+sisi\s+lain|sebaliknya|akibatnya|konsekuensinya|implikasinya|selanjutnya|lebih\s+lanjut|dengan\s+demikian|sementara\s+itu|di\s+samping\s+itu|berdasarkan\s+hal\s+tersebut|sejalan\s+dengan\s+hal\s+tersebut|furthermore|moreover|however|consequently|as\s+a\s+result|therefore|nevertheless|nonetheless|in\s+addition|in\s+contrast|on\s+the\s+other\s+hand|additionally|similarly|meanwhile|conversely|specifically)(?=[,\s])/i,
   REFERENCE_HEADING:
-    /^(?:(?:\*\*|__)\s*)?(?:(?:bab\s+[ivx\d]+|[ivx\d]+\.?)\s+)?(?:daftar\s+pustaka|references|bibliography|referensi)(?:\s+(?:and|dan)\s+notes)?(?:\s*:)?(?:\s*(?:\*\*|__))?\s*:?\s*$/i,
+    /^(?:(?:\*\*|__)\s*)?(?:(?:bab\s+[ivx\d]+|[ivx\d]+\.?)\s+)?(?:daftar\s+(?:pustaka|bacaan)|references|bibliography|referensi)(?:\s+(?:and|dan)\s+notes)?(?:\s*:)?(?:\s*(?:\*\*|__))?\s*:?\s*$/i,
 });
 
 const PANDOC_BARE_DENYLIST = new Set([
@@ -2091,7 +2091,7 @@ function scanExcessVocabCluster(activeLines, isTex, relName, findings) {
 }
 
 const REF_LIST_HEADING =
-  /^\s*(?:#{1,6}\s+)?(?:\*\*|__)?(?:(?:bab\s+[ivx\d]+|[ivx\d]+\.?)\s+)?(?:daftar\s+pustaka|references|bibliography|referensi)(?:\s+(?:and|dan)\s+notes)?(?:\s*:)?(?:\*\*|__)?\s*:?\s*$/i;
+  /^\s*(?:#{1,6}\s+)?(?:\*\*|__)?(?:(?:bab\s+[ivx\d]+|[ivx\d]+\.?)\s+)?(?:daftar\s+(?:pustaka|bacaan)|references|bibliography|referensi)(?:\s+(?:and|dan)\s+notes)?(?:\s*:)?(?:\*\*|__)?\s*:?\s*$/i;
 const REF_LIST_END =
   /^\s*(?:#{1,6}\s+\S|(?:LAMPIRAN|APPENDIX|BAB\s+[IVX\d]+)\b|(?:\*\*|__)(?:Lampiran|Appendix|Bab\s+[IVX\d]+)\b)/;
 const REF_ENTRY_START = /^(?:\s*(?:\[\d+\]|\d+[.)]\s|[-*+]\s)|\p{Lu}[\p{L}'’\-]+,\s)/u;
