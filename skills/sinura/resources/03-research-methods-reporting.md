@@ -41,9 +41,11 @@ Never force equations, confusion matrices, or source code onto qualitative, lega
 - **Informant Quotes & Anonymization (`ACA-02`, `ACA-05`):**
   - Never fabricate informant quotes or field notes—use `[DATA-XX: kutipan wawancara informan]` until supplied.
   - Anonymize informants consistently (e.g., `Informan P1`, `Narasumber 2`) unless explicit institutional consent to disclose identity is documented.
-  - Integrate short verified quotes into analytical narrative rather than stacking unanalyzed interview transcripts.
+  - Integrate short verified quotes via the **5-Step Qualitative Evidence Pattern**: **`Theme / Sub-Theme -> Analytical Claim -> Short Verbatim Quote ([DATA-XX], anonymized) -> Cross-Informant Pattern / Triangulation -> Bab II Theory Link`** (never stack unanalyzed transcripts).
 
 ## 3. Analytical Results & Discussion Pattern (`ACA-17`, `ACA-18`, `ACA-21`)
+
+**Results Chapter Progression & Layout (`ACA-11`, `ACA-17`, `ACA-18`, `ACA-32`):** Sequence quantitative Results chapters cleanly (`Object/Respondent Profile -> Descriptive Summary -> Instrument/Assumption Checks -> Hypothesis/Model Tests -> Discussion -> Limitations`; follow faculty guidelines on *Keterbatasan* under `ACA-11`—some faculties restrict it strictly to methodological boundaries, e.g., UNY, while others permit factual operational/access/time constraints, e.g., FKp UNAIR, framed objectively rather than as defensive excuses under `ACA-17`). **Never copy-paste raw SPSS/SmartPLS/R output tables or screenshots**—re-format into clean self-contained tables with readable variable names. Support either **Nontematik** (all Results, then all Discussion) or **Tematik** (Finding A -> Discussion A, with substantive thematic headings when preferred by the faculty), and keep *Hasil* (*what*) cleanly separated from *Pembahasan* (*why/how*) when split across chapters.
 
 Avoid merely reciting table numbers (*"Nilai A adalah 80, nilai B adalah 85"*). Structure each Results & Discussion unit through 5 deliberate moves:
 
@@ -96,3 +98,16 @@ Go beyond table formatting (`booktabs`) to verify quantitative honesty and inter
 - **No False Precision:** Match reported decimals to sample size and instrument resolution—never report 3–4 decimal places for small-`N` percentages (e.g., `84.3729%` on `N = 30`) or Likert averages beyond meaningful precision.
 - **Honest Visual Scaling:** Flag truncated y-axes that exaggerate minor differences unless explicitly disclosed and justified; require error bars (SD, SE, or 95% CI) on aggregated mean comparisons.
 - **Cross-Section Numeric Parity:** Audit 1-to-1 numeric agreement for total `N`, subgroup sums, percentages, and headline metrics across Abstract, Methodology, Results prose, Tables, and Figures—flagging every mismatch (`e.g., N = 120 in Abstract vs. N = 118 in Methods`) before submission.
+
+## 7. Procedural Methods Hardening: Reproducibility, Instrument Adaptation & Field Ethics (`ACA-03`, `ACA-16`, `ACA-20`, `ACA-22`)
+
+Strengthen **Bab III (*Metode Penelitian / Metodologi / Perancangan*)**—or **Bab IV Metode** in 6/7-Bab Health and Engineering tracks—with verifiable procedural specifics (always locking unsupplied values to `[SPEC-XX]`, `[DATA-XX]`, or `[METHOD-XX]`):
+
+- **Reproducibility Spec Block (Computing / ML / Lab / Prototype):**
+  - *Computing & ML:* Hardware/GPU, OS/runtime and library versions (`[SPEC-XX]`), dataset split ratio and stratification, missing-data and outlier policy, preprocessing/resampling isolated strictly inside CV folds, random seed(s), hyperparameter search space, and fair baseline tuning budgets.
+  - *Lab, Engineering & Rancang Bangun:* Material grades, equipment brands/types, engineering design standards/criteria, prototype build stages, and objective pass/fail verification criteria (never force social-science sampling/SPSS blocks onto hardware/software design projects).
+- **Cross-Cultural Instrument Adaptation & Pilot Protocol (Survey / Health / Education):**
+  - When adapting foreign-language instruments (e.g., TAM, UTAUT, SERVQUAL, WHOQOL), specify the 4-stage pipeline: *(1) source citation/permission (`[CITE-XX]`) -> (2) forward–back translation -> (3) expert judgment / content validity (Aiken's V, CVI, or formal validator sign-off, `[DATA-XX]`) -> (4) small-sample pilot / readability test (`[DATA-XX]`) prior to main data collection*, plus explicit missing-data/non-response handling.
+- **Procedural Research Ethics Inside Methods & `Metodologi` Framing (`ACA-11`):**
+  - Include a procedural *Etika Penelitian* sub-section inside Methods when required by the discipline or faculty—mandatory in clinical/health/human-subject faculties (e.g., FK/FKp UNAIR, FK-KMK UGM) and optional per faculty rules in other tracks (e.g., UPI)—covering *Ethical Clearance / KEPK / IRB* approval number (`[SPEC-XX]`), *informed consent* protocol, informant/respondent anonymization (`P1`, `R01`), and secure data retention (distinct from post-conclusion journal back-matter declarations in `resources/04` §5).
+  - Where social/humanities faculties explicitly require **`Metodologi`** (e.g., FISIPOL UGM), briefly anchor the research paradigm (ontology, epistemology, methodology, axiology) before operational procedures.

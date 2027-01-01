@@ -35,9 +35,9 @@ For qualitative studies, adapt columns to: `Fokus Penelitian | Aspek Kajian | Te
 
 ### End-to-End Coherence Audit (*Golden Thread Matrix* — Multi-Chapter `after` Mode)
 
-When auditing multi-chapter theses (5-Bab, 6-Bab, Non-Skripsi) or full IMRaD drafts in `after` mode, verify unbroken logical continuity from RQ to Conclusion (`ACA-07`, `ACA-08`, `ACA-21`):
+When auditing multi-chapter theses (3/4-Bab to 7-Bab, Non-Skripsi) or full IMRaD drafts in `after` mode, verify unbroken logical continuity from RQ to Conclusion (`ACA-07`, `ACA-08`, `ACA-21`):
 
-| RQ | Theory / Literature (Bab II / Related Work) | Variable & Method (Bab III) | Evidence / Artifact (Bab IV–V / Results) | Discussion (Bab IV–V) | Conclusion (Bab V–VI) | Status |
+| RQ | Theory / Literature (Bab II / Related Work) | Variable & Method (Bab III–IV) | Evidence / Artifact (Results) | Discussion | Conclusion (Final Bab) | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `RQ1` | `[Theory / Construct A]` | `[Var X -> Instrument -> Test]` | `[Table/Figure / DATA-XX]` | `[Reconnected?]` | `[1-to-1 Answer?]` | `ALIGNED` / `BROKEN_CHAIN` |
 
@@ -51,6 +51,9 @@ When drafting Education, Informatics, Design, or Applied Engineering development
 - **Validation & Trial Gates (Zero Fabricated Scores, `ACA-02`):**
   - **Expert Validation (*Validasi Ahli Materi & Ahli Media*):** Specify validator criteria, rating rubric (e.g., Likert 1–5, Aiken's V, or Gregory index), feasibility threshold, and actual scores as `[DATA-XX: skor validasi ahli]` plus a structured **Revision Log** (`Masukan Ahli -> Tindak Lanjut Perbaikan Produk`).
   - **Practicality & Effectiveness Trials:** Separate small-group (*uji coba terbatas*) and field trials (*uji lapangan*), reporting actual **SUS / UEQ** usability scores, **N-Gain**, or pre-test/post-test comparisons strictly from user-supplied data (`[DATA-XX]`).
+- **Engineering / Computing / Prototype Bab IV Traceability & Anti-Patterns (`ACA-03`, `ACA-19`):**
+  - Map **Functional & Non-Functional Requirements -> Architecture / Data Schema / Design Trade-Offs -> Implementation Mapping -> Verification / Test Cases** (`[SPEC-XX]` for unsupplied specs).
+  - **Bab IV Anti-Patterns (Forbid):** Generic library/framework definitions (*"React adalah..."*), installation tutorials, boilerplate CRUD dumps, repeating Bab III procedures, and line-by-line narration of `<= 25`-line code excerpts (explain *design rationale, complexity, and edge-case handling* instead). Respect faculty splits that isolate `Pengujian Sistem` (measurement data only) from `Pembahasan`.
 
 ## 3. Systematic Literature Review & Scoping / Bibliometric Review (`PRISMA 2020`)
 
@@ -71,6 +74,7 @@ When converting a 60–100 page thesis into a focused 4,000–6,000 word journal
 3. **Compress Method & Move Exhaustive Detail:** Keep exact reproducibility details in Method; move full questionnaires, raw logs, or extended derivations to Supplementary Material.
 4. **Self-Plagiarism & Origin Disclosure (`ACA-05`):** Rewrite overlapping narrative cleanly for the journal audience and disclose prior thesis/dissertation origin in the Cover Letter or acknowledgments footnote per publisher/COPE policy.
 5. **Re-Check Abstract & Limits:** Re-verify the 150–250 word IMRaD abstract (`ACA-33`), Highlights (<= 85 chars each when required), and journal reference/page caps.
+- **Publication-Based / Article Compilation Dissertations (*Tipe Kumpulan Artikel*, e.g., UGM Psikologi / Unpad):** Verify *unity of research purpose* across included articles, confirm journal status meets institutional thresholds (`published`/`accepted` rather than merely `submitted`), add the mandatory per-chapter publication footnote/DOI, verify publisher reuse rights (Sherpa/Romeo) plus written co-author consent, and rewrite `Bab I Pendahuluan` cleanly to avoid self-plagiarism against individual article introductions.
 
 ## 5. Journal Back-Matter Declarations (Desk-Reject Prevention, `ACA-35`)
 
@@ -80,7 +84,7 @@ Modern Q1 venues (Elsevier, Springer Nature, IEEE, Wiley, MDPI) routinely desk-r
 - **Ethics Approval & Informed Consent:** State ethics committee/IRB approval number (`[SPEC-02: nomor persetujuan etik/IRB]`) and informed consent protocol, or explicitly state why institutional ethics review was exempt (e.g., public secondary dataset, no human subjects).
 - **Data & Code Availability Statement:** Provide persistent repository link/DOI (`[SPEC-03: GitHub/Zenodo/OSF DOI]`) or state objective privacy/legal access conditions.
 - **Funding & Conflict of Interest:** State grant numbers (`[SPEC-04]`) or *"This research received no specific grant from any funding agency."* and *"The authors declare no competing financial or personal interests."*
-- **Declaration of Generative AI Use (`ACA-35`):** Keep separate from body chapters; state tool name, scope (e.g., language editing/structure verification), human verification responsibility, and confirm AI is not listed as an author.
+- **Declaration of Generative AI Use (`ACA-35`):** Keep separate from body chapters; state tool name, scope (e.g., language editing/structure verification), human verification responsibility, and confirm AI is not listed as an author. *(Note: Indonesian faculties are increasingly adding thesis-level Generative AI rules—for example, FH UGM `2026` mandates a Generative AI declaration on the thesis **Halaman Pernyataan**, and UI `SK Rektor 1488/2025` references its university GenAI regulation `Perrek 16/2025`; always follow exact campus placement and wording under `ACA-11`.)*
 
 ## 6. Advanced Peer-Review Rebuttals (`defend` Mode)
 
