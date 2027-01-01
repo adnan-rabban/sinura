@@ -59,6 +59,10 @@ Paste this repo URL (`https://github.com/adnan-rabban/sinura`) into your chat an
 # skills.sh (open skills directory)
 npx skills add adnan-rabban/sinura
 
+# GitHub Copilot CLI plugin
+copilot plugin marketplace add adnan-rabban/sinura
+copilot plugin install sinura@sinura
+
 # Claude Code plugin
 /plugin marketplace add https://github.com/adnan-rabban/sinura
 /plugin install sinura@sinura
@@ -95,7 +99,7 @@ pi install git:github.com/adnan-rabban/sinura
 | Skill | Rules &amp; Focus | When to Install |
 | :--- | :--- | :--- |
 | **`sinura`** *(core)* | 36 ordered rules (`ACA-01`–`ACA-36`), 3 modes (`during` / `after` / `defend`), Trust Boundary, Venue-Aware Voice (`ACA-25`), Adaptive Delivery Gate, Manuscript State Ledger, 4 deep-dive references (prose, citations, methods reporting, SLR/R&amp;D/Q1 submission), and offline `manuscript-guard.cjs` | Always (single-entry core engine) |
-| **`sinura-structure`** | 3 concrete tracks: **Skripsi / Tesis / Disertasi** (6-Bab, 5-Bab, Sempro, R&amp;D ADDIE/4D/DSR, Variable Operationalization Matrix), **International Q1 Journal** (IMRaD, PRISMA 2020 SLR, Thesis-to-Journal compression, Highlights, Cover Letter &amp; Back-Matter Declarations), and **Defense / Complex Peer-Review Rebuttals** (*loads with `sinura` core*) | Outlining or drafting chapters, SLRs, and journal papers |
+| **`sinura-structure`** | 3 concrete tracks: **Skripsi / Tesis / Disertasi** (3/4–7 Bab Indonesian archetypes, Sempro, Non-Skripsi, Compilation, R&amp;D ADDIE/4D/DSR, Variable Operationalization Matrix), **International Q1 Journal** (IMRaD, PRISMA 2020 SLR, Thesis-to-Journal compression, Highlights, Cover Letter &amp; Back-Matter Declarations), and **Defense / Complex Peer-Review Rebuttals** (*loads with `sinura` core*) | Outlining or drafting chapters, SLRs, and journal papers |
 | **`sinura-latex`** | Overleaf-ready `.tex`, Indonesian `babel`, `booktabs`/`tabularx` tables, numbered equations with variable glossaries, dynamic `\label`/`\ref`/`\autoref`/`\cref`, SI units, escape safety, and clean `.tex` ↔ Word-ready Markdown conversion (*loads with `sinura` core*) | Authoring or converting LaTeX manuscripts |
 
 ## Offline Verification (`manuscript-guard.cjs`)
@@ -110,7 +114,7 @@ Language models routinely miscount abstract word limits, overlook unresolved pla
 
 ## Before vs After
 
-Real sample drafts in [`examples/`](examples/) (`npx sinura check examples/`), paired with fourteen behavioral evaluation cases in [`tests/eval-prompts.md`](tests/eval-prompts.md).
+Real sample drafts in [`examples/`](examples/) (`npx sinura check examples/`), paired with seventeen behavioral evaluation cases in [`tests/eval-prompts.md`](tests/eval-prompts.md).
 
 ### 1. Word &amp; Thesis Prose (`sinura` &amp; `sinura-structure`)
 

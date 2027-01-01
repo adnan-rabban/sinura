@@ -2,7 +2,7 @@
 /**
  * sinura Contract-Driven Validator (zero-dependency, cross-platform Node.js).
  * Validates: JS syntax, Agent Skills frontmatter, ACA-01..36 rules, resources,
- * manuscript-guard.cjs, 12 plugin/marketplace manifests, strict version sync,
+ * manuscript-guard.cjs, 14 plugin/marketplace manifests, strict version sync,
  * README/docs contracts, local assets, control characters, and repo hygiene.
  */
 
@@ -33,6 +33,8 @@ const MANIFESTS = [
   ".cline-plugin/plugin.json",
   ".codex-plugin/plugin.json",
   ".cursor-plugin/plugin.json",
+  ".cursor-plugin/marketplace.json",
+  ".github/plugin/marketplace.json",
   ".kimi-plugin/plugin.json",
   ".omp-plugin/marketplace.json",
   ".qoder-plugin/plugin.json",
@@ -40,6 +42,8 @@ const MANIFESTS = [
 const MARKETPLACE_MANIFESTS = new Set([
   ".agents/plugins/marketplace.json",
   ".claude-plugin/marketplace.json",
+  ".cursor-plugin/marketplace.json",
+  ".github/plugin/marketplace.json",
   ".omp-plugin/marketplace.json",
 ]);
 
@@ -284,7 +288,7 @@ for (const helperRel of ["skills/sinura/scripts/blind-check.cjs", "skills/sinura
   }
 }
 
-// 5. 12 Plugin / Marketplace Manifests & strict version sync
+// 5. 14 Plugin / Marketplace Manifests & strict version sync
 for (const m of MANIFESTS) {
   const fp = path.join(ROOT, m);
   if (!fs.existsSync(fp)) {
@@ -384,6 +388,18 @@ for (const m of MANIFESTS) {
   if (m === ".claude-plugin/marketplace.json") {
     if (!Array.isArray(data.plugins) || data.plugins[0]?.strict !== true) {
       errors.push(`${m} plugins[0].strict must be true when .claude-plugin/plugin.json is present`);
+    }
+  }
+
+  if (m === ".github/plugin/marketplace.json" || m === ".cursor-plugin/marketplace.json") {
+    if (typeof data.owner !== "object" || !data.owner?.name) {
+      errors.push(`${m} owner must be an object with a non-empty "name" field`);
+    }
+    if (!Array.isArray(data.plugins) || data.plugins.length === 0 || data.plugins[0]?.source !== "./") {
+      errors.push(`${m} plugins[0].source must be "./" for a single-plugin root repository`);
+    }
+    if (data.metadata?.pluginRoot) {
+      errors.push(`${m} must omit metadata.pluginRoot when plugins[0].source is "./"`);
     }
   }
 

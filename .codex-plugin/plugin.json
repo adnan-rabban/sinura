@@ -24,7 +24,7 @@
   "interface": {
     "displayName": "Sinura",
     "shortDescription": "Academic writing, thesis/IMRaD structure & Overleaf LaTeX skills",
-    "longDescription": "Modular academic integrity skills (sinura, sinura-structure, sinura-latex) with 36 anti-slop rules, zero-fabrication placeholder locks, offline manuscript-guard.cjs, and opt-in BibTeX registry verification.",
+    "longDescription": "Modular academic integrity skills (sinura, sinura-structure, sinura-latex) with 36 anti-slop rules, zero-fabrication placeholder locks, offline manuscript-guard.cjs, and opt-in .bib/.ris/DOI registry verification.",
     "developerName": "Adnan Rabbani",
     "category": "Productivity",
     "capabilities": [
