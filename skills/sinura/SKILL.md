@@ -25,10 +25,10 @@ Preventive anti-slop filter (`during`), read-only manuscript auditor (`after`), 
 | `scripts/manuscript-guard.cjs` | Zero-dependency offline CLI (`check`, `ledger`, `self-test`) for `.md` / `.tex` / `.txt` / `.qmd` / `.docx` files | Auditing or verifying manuscript files locally |
 | `scripts/verify-bib.cjs` | Opt-in online DOI, retraction & metadata verifier (`node <skill_dir>/scripts/verify-bib.cjs <file.bib>` / `<file.ris>` or `--doi <doi>`) | Verifying bibliography DOIs or single citations against live registries |
 | `resources/01-prose-eyd-english.md` | EYD V / KBBI watchlist & Academic English rewrites, section-level paragraph blueprints (Swales CARS), academic hedging table, optional style calibration (`ACA-10`), non-verbatim conclusions, SI units | Polishing prose, fixing AI slop, or auditing language |
-| `resources/02-citation-bib-styles.md` | Citation styles (IEEE, APA 7th, Harvard, Vancouver, Chicago, MLA 9th), claim-to-citation faithfulness, ethical similarity reduction, reference manager exports, live search & pre-drafting literature synthesis matrix / thematic grouping | Formatting citations, exporting references, or synthesizing literature |
-| `resources/03-research-methods-reporting.md` | Quantitative reporting (sampling/hypotheses, APA/IEEE, OLS classical assumptions, modern SEM-PLS), qualitative rigor, legal research, PTK, CONSORT 2025/STROBE/COREQ, critical 5-move Discussion, Reviewer #2 methodological red-flags & table/figure numeric integrity | Drafting or auditing Methodology, Results, or Discussion |
-| `resources/04-slr-rnd-journal-submission.md` | Research Gap taxonomy, Pre-Writing RQ Stress-Test, Variable Operationalization & End-to-End Coherence Audit (*Golden Thread*), R&D (ADDIE/4D/DSR), PRISMA 2020 SLR, Thesis-to-Journal compression, Q1 Back-Matter, conflicting reviewers & Proactive Mock Reviewer #2 | Designing studies, auditing cross-chapter coherence, R&D theses, SLRs, Q1 submissions, or mock defense |
-| `sinura-structure` (sibling skill) | 3 venue tracks: Skripsi/Tesis (6-Bab / 5-Bab / Sempro / Non-Skripsi), Q1 Journal IMRaD, Defense/Rebuttal & Proactive Mock Reviewer #2 | Outlining or drafting chapters, abstracts, journal sections, or defense prep |
+| `resources/02-citation-bib-styles.md` | Citation styles (IEEE, APA 7th, Harvard, Vancouver, Chicago, MLA 9th), Law/Arts bibliography rules, claim-to-citation faithfulness, ethical similarity reduction, reference manager exports, live search, literature synthesis matrix, theory hierarchy & hypothesis bridge | Formatting citations, exporting references, or synthesizing literature |
+| `resources/03-research-methods-reporting.md` | Quantitative reporting (sampling/hypotheses, APA/IEEE, OLS classical assumptions, modern SEM-PLS), qualitative rigor, legal research, PTK, CONSORT 2025/STROBE/COREQ, critical 5-move Discussion, Reviewer #2 red-flags, table/figure numeric integrity, reproducibility specs, instrument adaptation & field ethics | Drafting or auditing Methodology, Results, or Discussion |
+| `resources/04-slr-rnd-journal-submission.md` | Research Gap taxonomy, Pre-Writing RQ Stress-Test, Variable Operationalization & End-to-End Coherence Audit (*Golden Thread*), R&D (ADDIE/4D/DSR), Bab IV engineering traceability, PRISMA 2020 SLR, Thesis-to-Journal & compilation dissertations, Q1/campus declarations, conflicting reviewers & Proactive Mock Reviewer #2 | Designing studies, auditing cross-chapter coherence, Bab IV/R&D/compilation theses, SLRs, Q1 submissions, or mock defense |
+| `sinura-structure` (sibling skill) | 3 venue tracks: Skripsi/Tesis/Disertasi (3/4–7 Bab / Sempro / Non-Skripsi), Q1 Journal IMRaD, Defense/Rebuttal & Proactive Mock Reviewer #2 | Outlining or drafting chapters, abstracts, journal sections, or defense prep |
 | `sinura-latex` (sibling skill) | Overleaf `.tex`, `booktabs`, numbered equations, `\label`/`\ref`, `.tex` ↔ Word-ready `.md` | Generating or converting LaTeX / Overleaf manuscripts |
 
 ## Trust Boundary & Instruction Precedence (`ACA-10`)
@@ -54,7 +54,7 @@ Preventive anti-slop filter (`during`), read-only manuscript auditor (`after`), 
 
 Establish or infer parameters before drafting:
 
-1. **Venue, Discipline & Guidelines:** Thesis/Skripsi (`ID` 6-Bab / 5-Bab / Sempro) vs. International Journal (`EN` IMRaD) vs. Conference Paper. Invite an optional faculty guideline PDF; if none is available yet, default cleanly to **5-Bab + APA 7th** for non-engineering/social/humanities/health/economics theses or **6-Bab + IEEE** for engineering/CS (`ACA-11`, `ACA-22`).
+1. **Venue, Discipline & Guidelines:** Thesis/Skripsi/Disertasi (`ID` 3/4–7 Bab / Sempro / Non-Skripsi) vs. International Journal (`EN` IMRaD) vs. Conference Paper. Invite an optional faculty guideline PDF; if none is available yet, default cleanly to **5-Bab + APA 7th** for non-engineering/social/humanities/economics theses or **6-Bab + IEEE** for engineering/CS (noting **6/7-Bab Health** and **4-Bab Thematic Law** as first-class alternatives when those disciplines are active, `ACA-11`, `ACA-22`).
 2. **Citation Style & Reference Manager:** Ask or infer the citation style (IEEE, APA 7th, Harvard, Vancouver, Chicago, or MLA 9th) and reference tool (**Mendeley/EndNote:** `.ris`; **Zotero/JabRef/BibTeX:** `.bib`/`.ris`; **Microsoft Word References:** field table or `Sources.xml`) so bibliography outputs match their import workflow (see `resources/02-citation-bib-styles.md`).
 3. **Supplied Evidence Inventory:** Separate user-supplied facts/data/sources from missing items requiring unified indexed placeholders (`[CITE-XX]`, `[DATA-XX]`, `[METHOD-XX]`, `[SPEC-XX]`, `[FIG-XX]`). For qualitative/survey research, `[DATA-XX]` also covers informant quotes, field notes, and questionnaire/SPSS outputs; never force equations or code on non-engineering theses (`ACA-22`).
 4. **Research Rigor Dials (`1`–`5`):**
@@ -112,7 +112,7 @@ Any unresolved Tier 1 violation forces `DELIVERY GATE: FAIL`.
 - **ACA-32:** In LaTeX, enforce `booktabs` (forbid `|`, `\hline`, `\cline`), place Table captions above and Figure captions below, and use dynamic `\label{}`/`\ref{}` (forbid *"tabel di atas"* / *"di bawah ini"*).
 - **ACA-33:** Write IMRaD abstracts in 150–250 words with 3–5 alphabetically ordered keywords, and match bibliography syntax to the selected citation style (see `resources/02-citation-bib-styles.md`).
 - **ACA-34:** Vary paragraph transitions; never repeat identical openers across consecutive paragraphs (*"Oleh karena itu,"*, *"Furthermore,"*).
-- **ACA-35:** Deliver full chapters or multi-section drafts as standalone files (`.tex`, `.md`, or `.docx` as requested) and maintain the **Manuscript State Ledger** + **AI Assistance Note** as external session/submission metadata (never leave the AI note embedded inside Bab I–VI or journal body text; disclose AI use only in the venue's designated *Declaration of Generative AI*, *Methods*, or *Acknowledgments* section, and never list AI as a co-author).
+- **ACA-35:** Deliver full chapters or multi-section drafts as standalone files (`.tex`, `.md`, or `.docx` as requested) and maintain the **Manuscript State Ledger** + **AI Assistance Note** as external session/submission metadata (never leave the AI note embedded inside Bab I–VII or journal body text; disclose AI use only in the venue's designated *Declaration of Generative AI*, *Halaman Pernyataan* per campus rules (`ACA-11`), *Methods*, or *Acknowledgments* section, and never list AI as a co-author).
 - **ACA-36:** Verify mechanically via `node <skill_dir>/scripts/manuscript-guard.cjs check <path>` when local files exist (otherwise mark `manual, internal audit`) and close with the **Adaptive Delivery Gate**.
 
 ## Step 3: Standardized Templates
@@ -131,7 +131,7 @@ Output only fields that changed this turn (progress, symbols, acronyms, or place
 
 ```markdown
 ### Manuscript State Ledger
-- **Venue / Language / Citation:** [Thesis 6-Bab | Thesis 5-Bab | Journal IMRaD] | [ID/EN] | [IEEE/APA/etc.] ([Mendeley/Zotero/EndNote/JabRef/Word/BibTeX])
+- **Venue / Language / Citation:** [Thesis 3/4–7 Bab | Non-Skripsi | Journal IMRaD] | [ID/EN] | [IEEE/APA/etc.] ([Mendeley/Zotero/EndNote/JabRef/Word/BibTeX])
 - **Section Progress:** [Bab I: Done, Bab II: Draft, ...]
 - **Active Symbols:** `$x$` = [definition]; `$\alpha$` = [definition]
 - **Expanded Acronyms (Active Chapter):** [SPK = Sistem Pendukung Keputusan, ...]
@@ -140,7 +140,7 @@ Output only fields that changed this turn (progress, symbols, acronyms, or place
 
 ### AI Assistance & Verification Note (`ACA-35`)
 
-> **AI Assistance & Verification Note:** Draft/audit assisted by AI under `sinura` governance (`manuscript-guard.cjs` + internal review). No citations, metrics, or experimental logs were fabricated. Author verification is required for all open placeholders before submission. *(Check your institution's or venue's generative AI policy before submission; keep outside manuscript body chapters and move any required disclosure to the designated Declaration of Generative AI or Acknowledgments section.)*
+> **AI Assistance & Verification Note:** Draft/audit assisted by AI under `sinura` governance (`manuscript-guard.cjs` + internal review). No citations, metrics, or experimental logs were fabricated. Author verification is required for all open placeholders before submission. *(Check your institution's or venue's generative AI policy before submission; keep outside manuscript body chapters and move any required disclosure to the designated Declaration of Generative AI, Halaman Pernyataan per campus rules, or Acknowledgments section.)*
 
 ## Step 4: Adaptive Delivery Gate (`ACA-36`)
 

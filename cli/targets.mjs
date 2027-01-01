@@ -9,7 +9,7 @@ export const SKILLS = {
   },
   "sinura-structure": {
     label: "sinura-structure",
-    summary: "3 venue tracks: Skripsi/Tesis (6-Bab/5-Bab/Sempro), Q1 Journal IMRaD & Defense Rebuttals",
+    summary: "3 venue tracks: Skripsi/Tesis/Disertasi (3/4–7 Bab/Sempro), Q1 Journal IMRaD & Defense Rebuttals",
   },
   "sinura-latex": {
     label: "sinura-latex",
